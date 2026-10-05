@@ -1,9 +1,11 @@
 import csv
+import io
 import re
 import calendar as cal
 import threading
 from pathlib import Path
-from flask import Flask, render_template, jsonify, request
+from flask import Flask, render_template, jsonify, request, send_file
+from openpyxl import load_workbook
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 from datetime import date, timedelta, datetime as dt
 import pandas as pd
@@ -265,6 +267,60 @@ def build_upper_air(date_start, date_end, summary_df, rason_rows):
         })
         d += timedelta(days=1)
     return records
+
+
+AE31_TEMPLATE = Path(__file__).parent / "AE31.xlsx"
+BULAN_ID = ["", "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
+            "Agustus", "September", "Oktober", "November", "Desember"]
+
+# Kolom AE31 -> key upper_air (Piball 00z/12z tidak tersedia, dibiarkan kosong)
+AE31_COLS = {
+    "C": "rason_h08", "D": "rason_t08",
+    "G": "pibal_h06", "H": "pibal_t06",
+    "I": "rason_h20", "J": "rason_t20",
+    "M": "pibal_h18", "N": "pibal_t18",
+}
+AE31_FIRST_ROW = 14   # baris tanggal 1
+
+
+def _ae31_value(val):
+    """Angka ditulis sebagai number agar rapi di Excel, selain itu sebagai teks."""
+    val = str(val or "").strip()
+    if not val:
+        return None
+    try:
+        return int(val)
+    except ValueError:
+        return val
+
+
+def build_ae31_xlsx(upper_air):
+    """Isi template AE31.xlsx dengan data upper_air, kembalikan (BytesIO, nama file)."""
+    first = dt.strptime(upper_air[0]["tanggal"], "%d/%m/%Y")
+    year, month = first.year, first.month
+    total_days  = cal.monthrange(year, month)[1]
+
+    wb = load_workbook(AE31_TEMPLATE, keep_links=False)
+    ws = wb.active
+
+    ws["F9"] = f"{BULAN_ID[month]} {year}"
+    today = date.today()
+    ws["K47"] = f"Biak, {today.day} {BULAN_ID[today.month]} {today.year}"
+
+    by_day = {dt.strptime(r["tanggal"], "%d/%m/%Y").day: r for r in upper_air}
+    for day in range(1, 32):
+        row = AE31_FIRST_ROW + day - 1
+        if day > total_days:
+            ws[f"B{row}"] = None
+            continue
+        rec = by_day.get(day, {})
+        for col, key in AE31_COLS.items():
+            ws[f"{col}{row}"] = _ae31_value(rec.get(key))
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf, f"AE31_{year}{month:02d}.xlsx"
 
 
 def login(page):
@@ -591,6 +647,21 @@ def results():
             'rason_columns': _state.get('rason_columns'),
             'upper_air': _state.get('upper_air'),
         })
+
+
+@app.route('/api/download/ae31')
+def download_ae31():
+    with _state_lock:
+        upper_air = _state.get('upper_air')
+    if not upper_air:
+        return jsonify({'error': 'Belum ada data. Jalankan proses fetch terlebih dahulu.'}), 404
+    buf, filename = build_ae31_xlsx(upper_air)
+    return send_file(
+        buf,
+        as_attachment=True,
+        download_name=filename,
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
 
 
 if __name__ == '__main__':
