@@ -1,0 +1,20 @@
+[Unit]
+Description=Pibal Fetcher AE31 — Biak BMKG
+After=network.target
+
+[Service]
+User=stametbiak
+Group=stametbiak
+WorkingDirectory=/home/stametbiak/py_script/pibalae31v2
+ExecStart=/home/stametbiak/py_script/pibalae31v2/.venv/bin/gunicorn app:app \
+    --workers 1 \
+    --threads 4 \
+    --bind 0.0.0.0:5004 \
+    --timeout 180 \
+    --access-logfile /home/stametbiak/py_script/pibalae31v2/access.log \
+    --error-logfile /home/stametbiak/py_script/pibalae31v2/error.log
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

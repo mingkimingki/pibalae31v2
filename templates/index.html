@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pibal Fetcher — Biak AE31</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+  <style>
+    body { background: #f0f3f7; min-height: 100vh; }
+
+    /* Navbar */
+    .app-navbar {
+      background: linear-gradient(135deg, #1a56db 0%, #0e3fa5 100%);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.18);
+    }
+
+    /* Tabs */
+    .nav-tabs .nav-link {
+      color: #495057; font-weight: 500; border-radius: 8px 8px 0 0;
+      padding: 10px 20px;
+    }
+    .nav-tabs .nav-link.active {
+      color: #1a56db; font-weight: 700; border-bottom-color: #fff;
+    }
+
+    /* Log area */
+    .log-area {
+      background: #1a1d23;
+      color: #abb2bf;
+      font-family: 'Cascadia Code', 'Consolas', 'Monaco', monospace;
+      font-size: 0.8rem;
+      line-height: 1.55;
+      height: 420px;
+      overflow-y: auto;
+      padding: 14px 16px;
+      border-radius: 0 0 8px 8px;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .log-area .l-ok    { color: #98c379; }
+    .log-area .l-warn  { color: #e5c07b; }
+    .log-area .l-error { color: #e06c75; }
+    .log-area .l-sep   { color: #61afef; font-weight: bold; }
+    .log-area .l-info  { color: #56b6c2; }
+    .log-area .l-done  { color: #98c379; font-weight: bold; }
+
+    /* Cards */
+    .card { border: none; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.07); }
+    .card-header {
+      background: #fff; font-weight: 600; color: #374151;
+      border-bottom: 1px solid #e5e7eb; border-radius: 10px 10px 0 0 !important;
+      padding: 12px 16px;
+    }
+
+    /* Status badge animation */
+    .badge-pulse { animation: pulse 1.2s ease-in-out infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.5} }
+
+    /* Copy buttons */
+    .btn-copy-col {
+      padding: 2px 7px; font-size: 0.7rem;
+      border-radius: 5px; white-space: nowrap;
+    }
+
+    /* Upper Air table */
+    #upperAirTable thead tr.grp-header th {
+      text-align: center; font-size: 0.8rem; font-weight: 700;
+      padding: 6px 4px; white-space: nowrap;
+    }
+    #upperAirTable thead tr.grp-header th.grp-tanggal { background:#f8fafc; color:#374151; }
+    #upperAirTable thead tr.grp-header th.grp-pibal   { background:#eff6ff; color:#1e40af; }
+    #upperAirTable thead tr.grp-header th.grp-rason   { background:#f0fdf4; color:#166534; }
+    #upperAirTable thead tr.col-header th {
+      font-size: 0.75rem; vertical-align: middle;
+      white-space: nowrap; padding: 5px 6px;
+    }
+    #upperAirTable thead tr.col-header th.col-tanggal { background:#f8fafc; color:#374151; }
+    #upperAirTable thead tr.col-header th.col-pibal   { background:#eff6ff; color:#1e40af; }
+    #upperAirTable thead tr.col-header th.col-rason   { background:#f0fdf4; color:#166534; }
+    #upperAirTable tbody td { vertical-align: middle; font-size: 0.85rem; }
+    #upperAirTable tbody tr:hover td { background: #f8fafc; }
+
+    /* Empty state */
+    .empty-state { color: #9ca3af; }
+
+    /* Footer */
+    .floating-footer {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 1000;
+      background: rgba(26, 29, 35, 0.92);
+      backdrop-filter: blur(6px);
+      color: #8b95a3;
+      font-size: 0.75rem;
+      text-align: center;
+      padding: 7px 16px;
+      letter-spacing: 0.02em;
+    }
+    body { padding-bottom: 36px; }
+
+    /* Toast */
+    .toast-container { position: fixed; bottom: 2.8rem; right: 1.2rem; z-index: 9999; }
+
+    /* Scrollbar for log */
+    .log-area::-webkit-scrollbar { width: 6px; }
+    .log-area::-webkit-scrollbar-track { background: #22262e; }
+    .log-area::-webkit-scrollbar-thumb { background: #4a5568; border-radius: 3px; }
+
+    .th-copy-wrap { display:flex; align-items:center; gap:6px; justify-content:space-between; }
+    .col-copy-all-wrap { display:flex; justify-content:center; }
+  </style>
+</head>
+<body>
+
+<!-- Navbar -->
+<nav class="navbar app-navbar mb-4 py-2">
+  <div class="container-xl d-flex justify-content-between align-items-center">
+    <span class="navbar-brand fw-bold text-white fs-5 mb-0">
+      <i class="bi bi-cloud-arrow-down-fill me-2"></i>Pibal Fetcher — Biak AE31
+    </span>
+    <span id="statusBadge" class="badge bg-secondary fs-6 px-3 py-2">Idle</span>
+  </div>
+</nav>
+
+<div class="container-xl px-3">
+  <!-- Tabs -->
+  <ul class="nav nav-tabs mb-0" id="mainTabs" role="tablist">
+    <li class="nav-item">
+      <button class="nav-link active" id="tabProsesBtn" data-bs-toggle="tab" data-bs-target="#tabProses" type="button">
+        <i class="bi bi-play-circle me-1"></i>Proses Fetching
+      </button>
+    </li>
+    <li class="nav-item">
+      <button class="nav-link" id="tabHasilBtn" data-bs-toggle="tab" data-bs-target="#tabHasil" type="button">
+        <i class="bi bi-table me-1"></i>Hasil
+        <span id="hasilBadge" class="badge bg-success ms-1 d-none" style="font-size:.65rem">Baru</span>
+      </button>
+    </li>
+  </ul>
+
+  <div class="tab-content bg-white rounded-bottom rounded-end shadow-sm p-3" style="border:1px solid #dee2e6; border-top:none">
+
+    <!-- ═══════════════════ TAB 1: PROSES ═══════════════════ -->
+    <div class="tab-pane fade show active" id="tabProses" role="tabpanel">
+
+      <!-- Control bar -->
+      <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <button id="btnStart" class="btn btn-primary px-4" onclick="startFetch()">
+          <i class="bi bi-play-fill me-1"></i>Mulai Fetch
+        </button>
+        <button class="btn btn-outline-secondary btn-sm" onclick="clearLog()">
+          <i class="bi bi-trash me-1"></i>Bersihkan Log
+        </button>
+        <span id="statusText" class="text-muted small ms-auto">
+          Klik "Mulai Fetch" untuk memulai pengambilan data.
+        </span>
+      </div>
+
+      <!-- Log card -->
+      <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center py-2">
+          <span><i class="bi bi-terminal me-1 text-secondary"></i>Log Proses</span>
+          <span id="logCount" class="badge bg-light text-secondary border">0 baris</span>
+        </div>
+        <div id="logArea" class="log-area"></div>
+      </div>
+
+    </div>
+
+    <!-- ═══════════════════ TAB 2: HASIL ═══════════════════ -->
+    <div class="tab-pane fade" id="tabHasil" role="tabpanel">
+
+      <!-- Empty state -->
+      <div id="emptyState" class="text-center py-5 empty-state">
+        <i class="bi bi-inbox display-3"></i>
+        <p class="mt-3 mb-0">Belum ada data.</p>
+        <p class="small">Jalankan proses fetch terlebih dahulu.</p>
+      </div>
+
+      <!-- Results -->
+      <div id="resultsArea" class="d-none">
+
+        <!-- Data Udara Atas (merged) -->
+        <div class="card mb-3">
+          <div class="card-header d-flex justify-content-between align-items-center">
+            <span><i class="bi bi-wind me-1 text-primary"></i>Data Udara Atas</span>
+            <button class="btn btn-sm btn-outline-secondary" onclick="copyAllUpperAir()">
+              <i class="bi bi-clipboard-data me-1"></i>Salin Semua
+            </button>
+          </div>
+          <div class="card-body p-0">
+            <div class="table-responsive">
+              <table class="table table-bordered table-hover align-middle mb-0" id="upperAirTable">
+                <thead>
+                  <tr class="grp-header">
+                    <th class="grp-tanggal" rowspan="2">Tanggal</th>
+                    <th class="grp-pibal" colspan="4">Pibal</th>
+                    <th class="grp-rason" colspan="4">RASON</th>
+                  </tr>
+                  <tr class="col-header" id="upperAirColHeader"></tr>
+                </thead>
+                <tbody id="upperAirBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+      </div><!-- /resultsArea -->
+    </div>
+
+  </div><!-- /tab-content -->
+</div><!-- /container -->
+
+<!-- Floating footer -->
+<div class="floating-footer">
+  Developed by <strong style="color:#c9d1d9">Eka Putra Kurnia</strong> &mdash; Frans Kaisiepo Meteorological Station - Biak
+</div>
+
+<!-- Toast -->
+<div class="toast-container">
+  <div id="copyToast" class="toast align-items-center text-bg-success border-0" role="alert" aria-live="assertive">
+    <div class="d-flex">
+      <div class="toast-body fw-semibold">
+        <i class="bi bi-check2-circle me-1"></i><span id="toastMsg">Tersalin!</span>
+      </div>
+      <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+// ─── State ────────────────────────────────────────────────────────────────────
+let logOffset    = 0;
+let pollTimer    = null;
+let upperAirData = [];
+
+// ─── Copy helpers ─────────────────────────────────────────────────────────────
+function showToast(msg) {
+  document.getElementById('toastMsg').textContent = msg;
+  const el = document.getElementById('copyToast');
+  bootstrap.Toast.getOrCreateInstance(el, { delay: 2200 }).show();
+}
+
+function copyText(text, msg) {
+  navigator.clipboard.writeText(text).then(() => showToast(msg))
+    .catch(() => {
+      // Fallback for non-secure contexts
+      const ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta);
+      ta.select(); document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast(msg);
+    });
+}
+
+function copyAllUpperAir() {
+  const UA_KEYS = ['tanggal','pibal_h06','pibal_t06','pibal_h18','pibal_t18',
+                   'rason_h08','rason_t08','rason_h20','rason_t20'];
+  const UA_LABELS = ['Tanggal','Pibal K-06','Pibal T-06','Pibal K-18','Pibal T-18',
+                     'RASON K-00:00','RASON T-00:00','RASON K-12:00','RASON T-12:00'];
+  const header = UA_LABELS.join('\t');
+  const rows   = upperAirData.map(r => UA_KEYS.map(k => r[k] ?? '').join('\t'));
+  copyText([header, ...rows].join('\n'), `Semua data tersalin (${upperAirData.length} baris)`);
+}
+
+// ─── Log colorizer ────────────────────────────────────────────────────────────
+function colorize(line) {
+  const div = document.createElement('div');
+  if      (/\[SELESAI\]|\[SUCCESS\]/.test(line)) div.className = 'l-done';
+  else if (/\[OK\]|    OK/.test(line))            div.className = 'l-ok';
+  else if (/\[WARN\]/.test(line))                 div.className = 'l-warn';
+  else if (/\[ERROR\]|\[GAGAL\]/.test(line))      div.className = 'l-error';
+  else if (/^={3,}|STEP \d+/.test(line.trim()))   div.className = 'l-sep';
+  else if (/\[INFO\]|\[SUMMARY\]|\[V\]/.test(line)) div.className = 'l-info';
+  div.textContent = line;
+  return div;
+}
+
+// ─── Status UI ────────────────────────────────────────────────────────────────
+function setStatus(state, errMsg) {
+  const badge = document.getElementById('statusBadge');
+  const text  = document.getElementById('statusText');
+  const btn   = document.getElementById('btnStart');
+  badge.className = 'badge fs-6 px-3 py-2';
+  badge.classList.remove('badge-pulse');
+  if (state === 'running') {
+    badge.classList.add('bg-warning', 'text-dark', 'badge-pulse');
+    badge.innerHTML = '<i class="bi bi-arrow-repeat me-1"></i>Berjalan...';
+    text.textContent = 'Proses sedang berjalan, harap tunggu...';
+    btn.disabled = true;
+  } else if (state === 'done') {
+    badge.classList.add('bg-success');
+    badge.innerHTML = '<i class="bi bi-check2 me-1"></i>Selesai';
+    text.textContent = 'Proses selesai! Lihat tab Hasil untuk data.';
+    btn.disabled = false;
+    document.getElementById('hasilBadge').classList.remove('d-none');
+  } else if (state === 'error') {
+    badge.classList.add('bg-danger');
+    badge.innerHTML = '<i class="bi bi-x-circle me-1"></i>Error';
+    text.textContent = 'Error: ' + (errMsg || 'Terjadi kesalahan.');
+    btn.disabled = false;
+  } else {
+    badge.classList.add('bg-secondary');
+    badge.textContent = 'Idle';
+    text.textContent = 'Klik "Mulai Fetch" untuk memulai pengambilan data.';
+    btn.disabled = false;
+  }
+}
+
+// ─── Log polling ──────────────────────────────────────────────────────────────
+function appendLogs(lines) {
+  const area = document.getElementById('logArea');
+  const atBottom = area.scrollHeight - area.scrollTop <= area.clientHeight + 40;
+  lines.forEach(l => area.appendChild(colorize(l)));
+  if (atBottom) area.scrollTop = area.scrollHeight;
+}
+
+async function pollLogs() {
+  try {
+    const res  = await fetch(`/api/logs?since=${logOffset}`);
+    const data = await res.json();
+    if (data.lines.length) appendLogs(data.lines);
+    logOffset = data.total;
+    document.getElementById('logCount').textContent = `${data.total} baris`;
+    if (data.done) {
+      stopPoll();
+      setStatus(data.error ? 'error' : 'done', data.error);
+      if (!data.error) loadResults();
+    } else if (data.running) {
+      setStatus('running');
+    }
+  } catch (e) { /* network hiccup, try next tick */ }
+}
+
+function startPoll() {
+  if (!pollTimer) pollTimer = setInterval(pollLogs, 600);
+}
+
+function stopPoll() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+// ─── Start fetch ──────────────────────────────────────────────────────────────
+async function startFetch() {
+  logOffset = 0;
+  document.getElementById('logArea').innerHTML = '';
+  document.getElementById('logCount').textContent = '0 baris';
+  setStatus('running');
+  const res = await fetch('/api/start', { method: 'POST' });
+  if (!res.ok && res.status !== 409) {
+    setStatus('error', 'Gagal memulai proses');
+    return;
+  }
+  startPoll();
+}
+
+function clearLog() {
+  document.getElementById('logArea').innerHTML = '';
+  document.getElementById('logCount').textContent = '0 baris';
+}
+
+// ─── Build upper air table (Pibal + RASON merged) ────────────────────────────
+const UA_COLS = [
+  { key:'pibal_h06', label:'Ketinggian 06:00', cls:'col-pibal' },
+  { key:'pibal_t06', label:'Terminasi 06:00',  cls:'col-pibal' },
+  { key:'pibal_h18', label:'Ketinggian 18:00', cls:'col-pibal' },
+  { key:'pibal_t18', label:'Terminasi 18:00',  cls:'col-pibal' },
+  { key:'rason_h08', label:'Ketinggian 00:00', cls:'col-rason' },
+  { key:'rason_t08', label:'Terminasi 00:00',  cls:'col-rason' },
+  { key:'rason_h20', label:'Ketinggian 12:00', cls:'col-rason' },
+  { key:'rason_t20', label:'Terminasi 12:00',  cls:'col-rason' },
+];
+
+function buildUpperAirTable(rows) {
+  upperAirData = rows;
+
+  // Build col-header row (second thead row)
+  const colRow = document.getElementById('upperAirColHeader');
+  colRow.innerHTML = '';
+  UA_COLS.forEach((c, ci) => {
+    const th = document.createElement('th');
+    th.className = c.cls;
+    th.innerHTML = `<div class="th-copy-wrap">
+      <span>${c.label}</span>
+      <button class="btn btn-copy-col ${c.cls === 'col-pibal' ? 'btn-outline-primary' : 'btn-outline-success'}"
+              onclick="copyUACol(${ci})" title="Salin kolom">
+        <i class="bi bi-clipboard"></i>
+      </button>
+    </div>`;
+    colRow.appendChild(th);
+  });
+
+  // Body
+  const tbody = document.getElementById('upperAirBody');
+  tbody.innerHTML = '';
+  rows.forEach((row, ri) => {
+    const tr = document.createElement('tr');
+    // Tanggal cell
+    const tdDate = document.createElement('td');
+    tdDate.textContent = row.tanggal ?? '';
+    tdDate.style.whiteSpace = 'nowrap';
+    tr.appendChild(tdDate);
+    // Data cells
+    UA_COLS.forEach(c => {
+      const td = document.createElement('td');
+      const v  = row[c.key] ?? '';
+      td.textContent = v;
+      if (!v) td.style.color = '#adb5bd';
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+}
+
+function copyUACol(ci) {
+  const c    = UA_COLS[ci];
+  const vals = upperAirData.map(r => r[c.key] ?? '').join('\n');
+  copyText(vals, `Kolom "${c.label}" tersalin (${upperAirData.length} baris)`);
+}
+
+// ─── Load results from API ────────────────────────────────────────────────────
+async function loadResults() {
+  const res  = await fetch('/api/results');
+  const data = await res.json();
+
+  if (!data.upper_air || data.upper_air.length === 0) return;
+
+  buildUpperAirTable(data.upper_air);
+
+  document.getElementById('emptyState').classList.add('d-none');
+  document.getElementById('resultsArea').classList.remove('d-none');
+
+  // Auto-switch to Tab Hasil after 1.5s
+  setTimeout(() => document.getElementById('tabHasilBtn').click(), 1500);
+}
+
+// ─── Init — restore state on page load ────────────────────────────────────────
+(async () => {
+  try {
+    const res  = await fetch('/api/logs?since=0');
+    const data = await res.json();
+    if (data.lines.length) appendLogs(data.lines);
+    logOffset = data.total;
+    document.getElementById('logCount').textContent = `${data.total} baris`;
+
+    if (data.running) {
+      setStatus('running');
+      startPoll();
+    } else if (data.done) {
+      setStatus(data.error ? 'error' : 'done', data.error);
+      if (!data.error) await loadResults();
+    }
+  } catch (e) { /* fresh start */ }
+})();
+</script>
+</body>
+</html>
