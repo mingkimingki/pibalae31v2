@@ -333,6 +333,22 @@ AE31_COLS = {
 }
 AE31_FIRST_ROW = 14   # baris tanggal 1
 
+# Penandatangan: sel (nama, NIP) dan isi default bila nama tidak diisi
+AE31_SIGNERS = {
+    "kepala":  {"cells": ("B52", "B53"),
+                "default": ("Luwi Agung Prasaja, S.Si", "NIP. 196607151991031020")},
+    "pembuat": {"cells": ("K52", "K53"),
+                "default": ("Eka Putra Kurnia", "NIP.198209012008121001")},
+}
+
+
+def _signer_text(role, nama="", gelar="", nip=""):
+    """Nama kosong -> default lengkap; nama diisi -> hanya isian yang dipakai."""
+    nama, gelar, nip = (str(v or "").strip() for v in (nama, gelar, nip))
+    if not nama:
+        return AE31_SIGNERS[role]["default"]
+    return (f"{nama}, {gelar}" if gelar else nama), (f"NIP. {nip}" if nip else "")
+
 
 def _ae31_value(val):
     """Angka ditulis sebagai number agar rapi di Excel, selain itu sebagai teks."""
@@ -345,8 +361,11 @@ def _ae31_value(val):
         return val
 
 
-def build_ae31_xlsx(upper_air):
-    """Isi template AE31.xlsx dengan data upper_air, kembalikan (BytesIO, nama file)."""
+def build_ae31_xlsx(upper_air, signers=None):
+    """Isi template AE31.xlsx dengan data upper_air, kembalikan (BytesIO, nama file).
+
+    signers: {"kepala": {"nama", "gelar", "nip"}, "pembuat": {...}} (opsional).
+    """
     first = dt.strptime(upper_air[0]["tanggal"], "%d/%m/%Y")
     year, month = first.year, first.month
     total_days  = cal.monthrange(year, month)[1]
@@ -357,6 +376,12 @@ def build_ae31_xlsx(upper_air):
     ws["F9"] = f"{BULAN_ID[month]} {year}"
     today = date.today()
     ws["K47"] = f"Biak, {today.day} {BULAN_ID[today.month]} {today.year}"
+
+    for role, cfg in AE31_SIGNERS.items():
+        nama_txt, nip_txt = _signer_text(role, **(signers or {}).get(role, {}))
+        cell_nama, cell_nip = cfg["cells"]
+        ws[cell_nama] = nama_txt
+        ws[cell_nip]  = nip_txt or None
 
     by_day = {dt.strptime(r["tanggal"], "%d/%m/%Y").day: r for r in upper_air}
     for day in range(1, 32):
@@ -714,7 +739,11 @@ def download_ae31():
         upper_air = _state.get('upper_air')
     if not upper_air:
         return jsonify({'error': 'Belum ada data. Jalankan proses fetch terlebih dahulu.'}), 404
-    buf, filename = build_ae31_xlsx(upper_air)
+    signers = {
+        role: {f: request.args.get(f"{role}_{f}", "") for f in ("nama", "gelar", "nip")}
+        for role in AE31_SIGNERS
+    }
+    buf, filename = build_ae31_xlsx(upper_air, signers)
     return send_file(
         buf,
         as_attachment=True,

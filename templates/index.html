@@ -188,9 +188,10 @@
           <div class="card-header d-flex justify-content-between align-items-center">
             <span><i class="bi bi-wind me-1 text-primary"></i>Data Udara Atas</span>
             <div class="d-flex gap-2">
-              <a class="btn btn-sm btn-success" href="/api/download/ae31">
-                <i class="bi bi-file-earmark-excel me-1"></i>Download AE31 (.xlsx)
-              </a>
+              <button class="btn btn-sm btn-outline-success" onclick="scrollToSigners()"
+                      title="Ke panel penandatangan &amp; download AE31">
+                <i class="bi bi-arrow-down me-1"></i>AE31
+              </button>
               <button class="btn btn-sm btn-outline-secondary" onclick="copyAllUpperAir()">
                 <i class="bi bi-clipboard-data me-1"></i>Salin Semua
               </button>
@@ -209,6 +210,36 @@
                 </thead>
                 <tbody id="upperAirBody"></tbody>
               </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Penandatangan Laporan AE31 -->
+        <div class="card mb-5" id="signersCard">
+          <div class="card-header">
+            <i class="bi bi-pen me-1 text-success"></i>Penandatangan Laporan AE31
+            <span class="small text-muted ms-2">tidak wajib, kosongkan nama untuk memakai default</span>
+          </div>
+          <div class="card-body">
+            <div class="row g-2 mb-3">
+              <div class="col-12 small fw-semibold text-secondary">Kepala Stasiun</div>
+              <div class="col-md-5"><input class="form-control form-control-sm signer-input" id="kepala_nama" placeholder="Luwi Agung Prasaja" aria-label="Nama kepala stasiun"></div>
+              <div class="col-md-2"><input class="form-control form-control-sm signer-input" id="kepala_gelar" placeholder="S.Si" aria-label="Gelar kepala stasiun"></div>
+              <div class="col-md-5"><input class="form-control form-control-sm signer-input" id="kepala_nip" placeholder="NIP 196607151991031020" inputmode="numeric" aria-label="NIP kepala stasiun"></div>
+            </div>
+            <div class="row g-2 mb-3">
+              <div class="col-12 small fw-semibold text-secondary">Pembuat Laporan</div>
+              <div class="col-md-5"><input class="form-control form-control-sm signer-input" id="pembuat_nama" placeholder="Eka Putra Kurnia" aria-label="Nama pembuat laporan"></div>
+              <div class="col-md-2"><input class="form-control form-control-sm signer-input" id="pembuat_gelar" placeholder="Gelar" aria-label="Gelar pembuat laporan"></div>
+              <div class="col-md-5"><input class="form-control form-control-sm signer-input" id="pembuat_nip" placeholder="NIP 198209012008121001" inputmode="numeric" aria-label="NIP pembuat laporan"></div>
+            </div>
+            <div class="d-flex justify-content-end gap-2">
+              <button class="btn btn-sm btn-outline-secondary" onclick="resetSigners()">
+                <i class="bi bi-arrow-counterclockwise me-1"></i>Reset ke default
+              </button>
+              <button class="btn btn-sm btn-success" onclick="downloadAE31()">
+                <i class="bi bi-file-earmark-excel me-1"></i>Download AE31 (.xlsx)
+              </button>
             </div>
           </div>
         </div>
@@ -435,6 +466,60 @@ function copyUACol(ci) {
   const vals = upperAirData.map(r => r[c.key] ?? '').join('\n');
   copyText(vals, `Kolom "${c.label}" tersalin (${upperAirData.length} baris)`);
 }
+
+// ─── Penandatangan AE31 ───────────────────────────────────────────────────────
+const SIGNER_FIELDS = ['kepala_nama','kepala_gelar','kepala_nip','pembuat_nama','pembuat_gelar','pembuat_nip'];
+const SIGNER_KEY    = 'ae31_signers';
+
+// Placeholder gelar/NIP: tampilkan default hanya jika nama kosong (sesuai aturan backend)
+function updateSignerPlaceholders() {
+  ['kepala', 'pembuat'].forEach(role => {
+    const custom = document.getElementById(role + '_nama').value.trim() !== '';
+    ['gelar', 'nip'].forEach(f => {
+      const el = document.getElementById(`${role}_${f}`);
+      if (!el.dataset.defaultPh) el.dataset.defaultPh = el.placeholder;
+      el.placeholder = custom ? (f === 'nip' ? 'NIP (kosong)' : 'Gelar (kosong)') : el.dataset.defaultPh;
+    });
+  });
+}
+
+function loadSigners() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(SIGNER_KEY) || '{}'); } catch (e) {}
+  SIGNER_FIELDS.forEach(f => { document.getElementById(f).value = saved[f] || ''; });
+  updateSignerPlaceholders();
+}
+
+function saveSigners() {
+  const data = {};
+  SIGNER_FIELDS.forEach(f => { data[f] = document.getElementById(f).value.trim(); });
+  try { localStorage.setItem(SIGNER_KEY, JSON.stringify(data)); } catch (e) {}
+  return data;
+}
+
+function resetSigners() {
+  SIGNER_FIELDS.forEach(f => { document.getElementById(f).value = ''; });
+  updateSignerPlaceholders();
+  saveSigners();
+}
+
+function downloadAE31() {
+  const data   = saveSigners();
+  const params = new URLSearchParams();
+  Object.entries(data).forEach(([k, v]) => { if (v) params.set(k, v); });
+  const qs = params.toString();
+  window.location.href = '/api/download/ae31' + (qs ? '?' + qs : '');
+}
+
+function scrollToSigners() {
+  document.getElementById('signersCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+document.querySelectorAll('.signer-input').forEach(el => {
+  el.addEventListener('change', saveSigners);
+  el.addEventListener('input', updateSignerPlaceholders);
+});
+loadSigners();
 
 // ─── Load results from API ────────────────────────────────────────────────────
 async function loadResults() {
