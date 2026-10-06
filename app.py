@@ -17,6 +17,7 @@ _state = {
     'running': False,
     'done': False,
     'error': None,
+    'warning': None,
     'log_lines': [],
     'summary': None,
     'summary_columns': None,
@@ -154,28 +155,72 @@ def fill_date_range(page, date_start, date_end):
     return False
 
 
+TABLE_SEL = "table[role='table']"
+ROW_SEL   = f"{TABLE_SEL} tbody tr[role='row']"
+CELL_SEL  = f"{ROW_SEL} td[role='cell']"
+
+
+def _first_row_text(page):
+    try:
+        rows = page.locator(ROW_SEL)
+        return rows.first.inner_text(timeout=1000) if rows.count() else ""
+    except Exception:
+        return ""
+
+
+def wait_table_ready(page, timeout_ms=60000):
+    """Tunggu sampai tabel hasil berisi header dan sel data (bukan placeholder loading)."""
+    waited = 0
+    while waited < timeout_ms:
+        try:
+            if (page.locator(f"{TABLE_SEL} thead th").count() > 0
+                    and page.locator(CELL_SEL).count() > 0
+                    and page.locator(f"{TABLE_SEL}[aria-busy='true']").count() == 0):
+                _log(f"  Tabel siap ({waited / 1000:.0f} detik)")
+                return True
+        except Exception:
+            pass
+        page.wait_for_timeout(1000)
+        waited += 1000
+    return False
+
+
+def wait_page_changed(page, prev_first, timeout_ms=20000):
+    """Tunggu sampai baris pertama berubah setelah pindah halaman."""
+    waited = 0
+    while waited < timeout_ms:
+        cur = _first_row_text(page)
+        if cur and cur != prev_first and page.locator(CELL_SEL).count() > 0:
+            return True
+        page.wait_for_timeout(500)
+        waited += 500
+    return False
+
+
 def scrape_table_all_pages(page):
     all_rows, headers, page_num = [], [], 1
     while True:
         try:
             if not headers:
-                th_els = page.locator("table[role='table'] thead th div").all()
+                th_els = page.locator(f"{TABLE_SEL} thead th div").all()
                 if not th_els:
-                    th_els = page.locator("table[role='table'] thead th").all()
+                    th_els = page.locator(f"{TABLE_SEL} thead th").all()
                 headers = [th.inner_text(timeout=2000).strip() for th in th_els]
-            rows = page.locator("table[role='table'] tbody tr[role='row']").all()
+            rows = page.locator(ROW_SEL).all()
             _log(f"  Halaman {page_num}: {len(rows)} baris")
             for row in rows:
-                all_rows.append([
-                    c.inner_text(timeout=2000).strip()
-                    for c in row.locator("td[role='cell']").all()
-                ])
+                cells = [c.inner_text(timeout=2000).strip() for c in row.locator("td[role='cell']").all()]
+                if cells:
+                    all_rows.append(cells)
             nxt = page.locator(
                 f"button[role='menuitemradio'][aria-label='Go to page {page_num + 1}']"
             ).first
             if nxt.count() > 0:
+                prev_first = _first_row_text(page)
                 nxt.click(timeout=3000)
-                page.wait_for_timeout(1200)
+                if not wait_page_changed(page, prev_first):
+                    _log(f"  [WARN] Halaman {page_num + 1} tidak termuat, berhenti")
+                    break
                 page_num += 1
             else:
                 break
@@ -185,10 +230,16 @@ def scrape_table_all_pages(page):
     if not headers or not all_rows:
         return None
     ncols = len(headers)
-    return pd.DataFrame(
+    df = pd.DataFrame(
         [r[:ncols] + [""] * (ncols - len(r)) for r in all_rows],
         columns=headers,
     )
+    if "Data Timestamp" in df.columns:
+        n_before = len(df)
+        df = df.drop_duplicates(subset="Data Timestamp").reset_index(drop=True)
+        if len(df) < n_before:
+            _log(f"  [WARN] {n_before - len(df)} baris duplikat dibuang")
+    return df
 
 
 def _last_ribuan(s):
@@ -399,17 +450,20 @@ def export_data(page):
     except Exception as e:
         _log(f"  [WARN] perPageSelect: {str(e)[:80]}")
 
-    _log("\n[11] Klik Fetch")
-    if not click_one(page, ["button:has-text('Fetch')", "xpath=//button[contains(normalize-space(),'Fetch')]"], timeout=5000):
-        _log("  [GAGAL] Tombol Fetch tidak ditemukan!")
-        return None
-
-    _log("  Menunggu hasil server...")
-    try:
-        page.wait_for_load_state("networkidle", timeout=30000)
-    except PlaywrightTimeoutError:
-        pass
-    page.wait_for_timeout(2000)
+    fetch_btn = ["button:has-text('Fetch')", "xpath=//button[contains(normalize-space(),'Fetch')]"]
+    for attempt in (1, 2):
+        _log(f"\n[11] Klik Fetch (percobaan {attempt})")
+        if not click_one(page, fetch_btn, timeout=5000):
+            _log("  [GAGAL] Tombol Fetch tidak ditemukan!")
+            return None
+        _log("  Menunggu hasil server...")
+        try:
+            page.wait_for_load_state("networkidle", timeout=30000)
+        except PlaywrightTimeoutError:
+            pass
+        if wait_table_ready(page):
+            break
+        _log("  [WARN] Tabel belum berisi data setelah 60 detik")
 
     _log(f"\n{'='*50}")
     _log(f"HASIL FETCH — URL: {page.url}")
@@ -528,7 +582,7 @@ def _run_rason_extract():
 def _run_scraper():
     with _state_lock:
         _state.update({
-            'running': True, 'done': False, 'error': None, 'log_lines': [],
+            'running': True, 'done': False, 'error': None, 'warning': None, 'log_lines': [],
             'summary': None, 'summary_columns': None, 'raw_data': None, 'raw_columns': None,
             'rason_data': None, 'rason_columns': None,
             'upper_air': None,
@@ -567,6 +621,10 @@ def _run_scraper():
                         _state['summary_columns'] = list(pibal_summary.columns)
                         _state['raw_data'] = [{k: str(v) for k, v in row.items()} for row in df.to_dict('records')]
                         _state['raw_columns'] = list(df.columns)
+                else:
+                    _log("[GAGAL] Data pibal tidak berhasil diambil dari BMKG Satu")
+                    with _state_lock:
+                        _state['warning'] = "Data pibal gagal diambil dari BMKG Satu, kolom Pibal kosong. Silakan fetch ulang."
 
         _log("")
         _log("=" * 50)
@@ -632,6 +690,7 @@ def logs():
             'running': _state['running'],
             'done': _state['done'],
             'error': _state['error'],
+            'warning': _state['warning'],
         })
 
 

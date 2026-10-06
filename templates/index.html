@@ -179,6 +179,10 @@
       <!-- Results -->
       <div id="resultsArea" class="d-none">
 
+        <div id="pibalWarning" class="alert alert-warning d-none mb-3">
+          <i class="bi bi-exclamation-triangle me-1"></i><span></span>
+        </div>
+
         <!-- Data Udara Atas (merged) -->
         <div class="card mb-3">
           <div class="card-header d-flex justify-content-between align-items-center">
@@ -282,7 +286,7 @@ function colorize(line) {
 }
 
 // ─── Status UI ────────────────────────────────────────────────────────────────
-function setStatus(state, errMsg) {
+function setStatus(state, errMsg, warnMsg) {
   const badge = document.getElementById('statusBadge');
   const text  = document.getElementById('statusText');
   const btn   = document.getElementById('btnStart');
@@ -294,9 +298,18 @@ function setStatus(state, errMsg) {
     text.textContent = 'Proses sedang berjalan, harap tunggu...';
     btn.disabled = true;
   } else if (state === 'done') {
-    badge.classList.add('bg-success');
-    badge.innerHTML = '<i class="bi bi-check2 me-1"></i>Selesai';
-    text.textContent = 'Proses selesai! Lihat tab Hasil untuk data.';
+    const warn = document.getElementById('pibalWarning');
+    warn.querySelector('span').textContent = warnMsg || '';
+    warn.classList.toggle('d-none', !warnMsg);
+    if (warnMsg) {
+      badge.classList.add('bg-warning', 'text-dark');
+      badge.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i>Selesai (ada peringatan)';
+      text.textContent = warnMsg;
+    } else {
+      badge.classList.add('bg-success');
+      badge.innerHTML = '<i class="bi bi-check2 me-1"></i>Selesai';
+      text.textContent = 'Proses selesai! Lihat tab Hasil untuk data.';
+    }
     btn.disabled = false;
     document.getElementById('hasilBadge').classList.remove('d-none');
   } else if (state === 'error') {
@@ -329,7 +342,7 @@ async function pollLogs() {
     document.getElementById('logCount').textContent = `${data.total} baris`;
     if (data.done) {
       stopPoll();
-      setStatus(data.error ? 'error' : 'done', data.error);
+      setStatus(data.error ? 'error' : 'done', data.error, data.warning);
       if (!data.error) loadResults();
     } else if (data.running) {
       setStatus('running');
@@ -452,7 +465,7 @@ async function loadResults() {
       setStatus('running');
       startPoll();
     } else if (data.done) {
-      setStatus(data.error ? 'error' : 'done', data.error);
+      setStatus(data.error ? 'error' : 'done', data.error, data.warning);
       if (!data.error) await loadResults();
     }
   } catch (e) { /* fresh start */ }
