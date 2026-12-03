@@ -144,6 +144,10 @@
 
       <!-- Control bar -->
       <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <div class="input-group input-group-sm" style="width:auto">
+          <label class="input-group-text" for="periodInput"><i class="bi bi-calendar-month me-1"></i>Periode</label>
+          <input type="month" id="periodInput" class="form-control" style="width:11rem" aria-label="Periode bulan laporan">
+        </div>
         <button id="btnStart" class="btn btn-primary px-4" onclick="startFetch()">
           <i class="bi bi-play-fill me-1"></i>Mulai Fetch
         </button>
@@ -186,10 +190,10 @@
         <!-- Data Udara Atas (merged) -->
         <div class="card mb-3">
           <div class="card-header d-flex justify-content-between align-items-center">
-            <span><i class="bi bi-wind me-1 text-primary"></i>Data Udara Atas</span>
+            <span><i class="bi bi-wind me-1 text-primary"></i>Data Udara Atas<span id="periodLabel" class="fw-semibold"></span></span>
             <div class="d-flex gap-2">
               <button class="btn btn-sm btn-outline-success" onclick="scrollToSigners()"
-                      title="Ke panel penandatangan &amp; download AE31">
+                      title="Ke panel penandatangan &amp; download AE31 (.xlsx / PDF)">
                 <i class="bi bi-arrow-down me-1"></i>AE31
               </button>
               <button class="btn btn-sm btn-outline-secondary" onclick="copyAllUpperAir()">
@@ -240,6 +244,9 @@
               <button class="btn btn-sm btn-success" onclick="downloadAE31()">
                 <i class="bi bi-file-earmark-excel me-1"></i>Download AE31 (.xlsx)
               </button>
+              <button id="btnPdf" class="btn btn-sm btn-danger" onclick="downloadAE31Pdf()">
+                <i class="bi bi-file-earmark-pdf me-1"></i>Download AE31 (PDF)
+              </button>
             </div>
           </div>
         </div>
@@ -273,6 +280,31 @@
 let logOffset    = 0;
 let pollTimer    = null;
 let upperAirData = [];
+
+// ─── Periode ──────────────────────────────────────────────────────────────────
+const BULAN_ID = ['Januari','Februari','Maret','April','Mei','Juni','Juli',
+                  'Agustus','September','Oktober','November','Desember'];
+
+function ym(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
+
+function periodText(p) {
+  const m = /^(\d{4})-(\d{2})$/.exec(p || '');
+  return m ? `${BULAN_ID[+m[2] - 1]} ${m[1]}` : '';
+}
+
+function initPeriodInput() {
+  const now  = new Date();
+  const inp  = document.getElementById('periodInput');
+  inp.max    = ym(now);
+  inp.min    = '2000-01';
+  inp.value  = ym(new Date(now.getFullYear(), now.getMonth() - 1, 1));   // default: bulan lalu
+}
+
+function showPeriod(p) {
+  const txt = periodText(p);
+  document.getElementById('periodLabel').textContent = txt ? ` — ${txt}` : '';
+  if (p) document.getElementById('periodInput').value = p;
+}
 
 // ─── Copy helpers ─────────────────────────────────────────────────────────────
 function showToast(msg) {
@@ -328,7 +360,9 @@ function setStatus(state, errMsg, warnMsg) {
     badge.innerHTML = '<i class="bi bi-arrow-repeat me-1"></i>Berjalan...';
     text.textContent = 'Proses sedang berjalan, harap tunggu...';
     btn.disabled = true;
+    document.getElementById('periodInput').disabled = true;
   } else if (state === 'done') {
+    document.getElementById('periodInput').disabled = false;
     const warn = document.getElementById('pibalWarning');
     warn.querySelector('span').textContent = warnMsg || '';
     warn.classList.toggle('d-none', !warnMsg);
@@ -348,11 +382,13 @@ function setStatus(state, errMsg, warnMsg) {
     badge.innerHTML = '<i class="bi bi-x-circle me-1"></i>Error';
     text.textContent = 'Error: ' + (errMsg || 'Terjadi kesalahan.');
     btn.disabled = false;
+    document.getElementById('periodInput').disabled = false;
   } else {
     badge.classList.add('bg-secondary');
     badge.textContent = 'Idle';
     text.textContent = 'Klik "Mulai Fetch" untuk memulai pengambilan data.';
     btn.disabled = false;
+    document.getElementById('periodInput').disabled = false;
   }
 }
 
@@ -391,13 +427,30 @@ function stopPoll() {
 
 // ─── Start fetch ──────────────────────────────────────────────────────────────
 async function startFetch() {
+  const periode = document.getElementById('periodInput').value;
+  if (!periode) {
+    setStatus('error', 'Pilih periode (bulan) terlebih dahulu');
+    return;
+  }
   logOffset = 0;
   document.getElementById('logArea').innerHTML = '';
   document.getElementById('logCount').textContent = '0 baris';
   setStatus('running');
-  const res = await fetch('/api/start', { method: 'POST' });
+  let res;
+  try {
+    res = await fetch('/api/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ periode }),
+    });
+  } catch (e) {
+    setStatus('error', 'Gagal menghubungi server');
+    return;
+  }
   if (!res.ok && res.status !== 409) {
-    setStatus('error', 'Gagal memulai proses');
+    let msg = 'Gagal memulai proses';
+    try { msg = (await res.json()).error || msg; } catch (e) {}
+    setStatus('error', msg);
     return;
   }
   startPoll();
@@ -503,12 +556,45 @@ function resetSigners() {
   saveSigners();
 }
 
-function downloadAE31() {
+function signerQuery() {
   const data   = saveSigners();
   const params = new URLSearchParams();
   Object.entries(data).forEach(([k, v]) => { if (v) params.set(k, v); });
   const qs = params.toString();
-  window.location.href = '/api/download/ae31' + (qs ? '?' + qs : '');
+  return qs ? '?' + qs : '';
+}
+
+function downloadAE31() {
+  window.location.href = '/api/download/ae31' + signerQuery();
+}
+
+// PDF dibuat di server (LibreOffice, beberapa detik): ambil via fetch agar bisa
+// menampilkan status dan pesan error, lalu simpan sebagai file.
+async function downloadAE31Pdf() {
+  const btn  = document.getElementById('btnPdf');
+  const html = btn.innerHTML;
+  btn.disabled  = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Membuat PDF...';
+  try {
+    const res = await fetch('/api/download/ae31pdf' + signerQuery());
+    if (!res.ok) {
+      let msg = 'Gagal membuat PDF';
+      try { msg = (await res.json()).error || msg; } catch (e) {}
+      throw new Error(msg);
+    }
+    const name = (/filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') || '') || [])[1] || 'AE31.pdf';
+    const url  = URL.createObjectURL(await res.blob());
+    const a    = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    showToast(`${name} diunduh`);
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    btn.disabled  = false;
+    btn.innerHTML = html;
+  }
 }
 
 function scrollToSigners() {
@@ -529,6 +615,7 @@ async function loadResults() {
   if (!data.upper_air || data.upper_air.length === 0) return;
 
   buildUpperAirTable(data.upper_air);
+  showPeriod(data.period);
 
   document.getElementById('emptyState').classList.add('d-none');
   document.getElementById('resultsArea').classList.remove('d-none');
@@ -538,6 +625,7 @@ async function loadResults() {
 }
 
 // ─── Init — restore state on page load ────────────────────────────────────────
+initPeriodInput();
 (async () => {
   try {
     const res  = await fetch('/api/logs?since=0');
@@ -546,6 +634,7 @@ async function loadResults() {
     logOffset = data.total;
     document.getElementById('logCount').textContent = `${data.total} baris`;
 
+    if (data.period) showPeriod(data.period);
     if (data.running) {
       setStatus('running');
       startPoll();

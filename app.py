@@ -1,6 +1,9 @@
 import csv
 import io
 import re
+import shutil
+import subprocess
+import tempfile
 import calendar as cal
 import threading
 from pathlib import Path
@@ -26,6 +29,7 @@ _state = {
     'rason_data': None,
     'rason_columns': None,
     'upper_air': None,
+    'period': None,        # "YYYY-MM" periode fetch terakhir
 }
 _state_lock = threading.Lock()
 
@@ -47,6 +51,35 @@ def get_last_month_range():
     first_cur = date(today.year, today.month, 1)
     last_prev = first_cur - timedelta(days=1)
     return date(last_prev.year, last_prev.month, 1), last_prev
+
+
+def month_range(year, month):
+    """Tanggal pertama dan terakhir dari bulan tertentu."""
+    return date(year, month, 1), date(year, month, cal.monthrange(year, month)[1])
+
+
+def parse_period(text):
+    """'YYYY-MM' -> (year, month). Kosong -> bulan lalu. ValueError bila tidak valid."""
+    text = str(text or "").strip()
+    if not text:
+        last = get_last_month_range()[0]
+        return last.year, last.month
+    m = re.fullmatch(r"(\d{4})-(\d{2})", text)
+    if not m:
+        raise ValueError("Format periode harus YYYY-MM")
+    year, month = int(m.group(1)), int(m.group(2))
+    if not 1 <= month <= 12:
+        raise ValueError("Bulan tidak valid")
+    today = date.today()
+    if (year, month) > (today.year, today.month):
+        raise ValueError("Periode tidak boleh melewati bulan berjalan")
+    if year < 2000:
+        raise ValueError("Tahun tidak valid")
+    return year, month
+
+
+def period_label(year, month):
+    return f"{BULAN_ID[month]} {year}"
 
 
 def click_one(page, selectors, timeout=3000):
@@ -361,8 +394,8 @@ def _ae31_value(val):
         return val
 
 
-def build_ae31_xlsx(upper_air, signers=None):
-    """Isi template AE31.xlsx dengan data upper_air, kembalikan (BytesIO, nama file).
+def _fill_ae31_workbook(upper_air, signers=None):
+    """Isi template AE31.xlsx dengan data upper_air, kembalikan (workbook, year, month).
 
     signers: {"kepala": {"nama", "gelar", "nip"}, "pembuat": {...}} (opsional).
     """
@@ -393,10 +426,65 @@ def build_ae31_xlsx(upper_air, signers=None):
         for col, key in AE31_COLS.items():
             ws[f"{col}{row}"] = _ae31_value(rec.get(key))
 
+    return wb, year, month
+
+
+def build_ae31_xlsx(upper_air, signers=None):
+    """Kembalikan (BytesIO .xlsx, nama file)."""
+    wb, year, month = _fill_ae31_workbook(upper_air, signers)
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
     return buf, f"AE31_{year}{month:02d}.xlsx"
+
+
+AE31_PRINT_AREA = "B2:N53"   # kolom P:S (legenda alasan) tidak ikut dicetak
+SOFFICE_TIMEOUT = 120
+
+
+def build_ae31_pdf(upper_air, signers=None):
+    """Isi template AE31, atur halaman cetak, lalu konversi ke PDF via LibreOffice.
+
+    Kembalikan (BytesIO .pdf, nama file). RuntimeError bila konversi gagal.
+    """
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if not soffice:
+        raise RuntimeError("LibreOffice (soffice) tidak ditemukan di server")
+
+    wb, year, month = _fill_ae31_workbook(upper_air, signers)
+    ws = wb.active
+    ws.print_area = AE31_PRINT_AREA
+    ws.page_setup.orientation = "portrait"
+    ws.page_setup.paperSize   = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth  = 1
+    ws.page_setup.fitToHeight = 1
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_options.horizontalCentered = True
+    ws.page_margins.left = ws.page_margins.right = 0.4
+    ws.page_margins.top = ws.page_margins.bottom = 0.5
+
+    name = f"AE31_{year}{month:02d}"
+    with tempfile.TemporaryDirectory(prefix="ae31pdf_") as tmp:
+        tmp = Path(tmp)
+        xlsx_path = tmp / f"{name}.xlsx"
+        wb.save(xlsx_path)
+        # Profil LibreOffice terpisah per permintaan agar tidak bentrok bila bersamaan
+        cmd = [soffice, "--headless", "--norestore",
+               f"-env:UserInstallation={(tmp / 'profile').as_uri()}",
+               "--convert-to", "pdf", "--outdir", str(tmp), str(xlsx_path)]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=SOFFICE_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("Konversi PDF melebihi batas waktu")
+        pdf_path = tmp / f"{name}.pdf"
+        if not pdf_path.exists():
+            detail = (proc.stderr or proc.stdout or "").strip()
+            if "could not be loaded" in detail:
+                raise RuntimeError("Konversi PDF gagal: LibreOffice tidak bisa membuka .xlsx. "
+                                   "Pastikan paket libreoffice-calc terpasang di server.")
+            raise RuntimeError(f"Konversi PDF gagal: {detail[-300:] or 'tanpa keterangan'}")
+        buf = io.BytesIO(pdf_path.read_bytes())
+    return buf, f"{name}.pdf"
 
 
 def login(page):
@@ -423,8 +511,9 @@ def login(page):
     return False
 
 
-def export_data(page):
-    date_start, date_end = get_last_month_range()
+def export_data(page, date_start=None, date_end=None):
+    if date_start is None or date_end is None:
+        date_start, date_end = get_last_month_range()
     _log(f"  Tanggal: {date_start:%d/%m/%Y} s/d {date_end:%d/%m/%Y}")
     _log(f"  Navigasi -> {URL_EXPORT}")
     page.goto(URL_EXPORT, timeout=60000, wait_until="domcontentloaded")
@@ -545,9 +634,11 @@ def _rason_last_height(filepath):
     return last
 
 
-def _run_rason_extract():
-    date_start, _ = get_last_month_range()
-    YEAR, MONTH   = date_start.year, date_start.month
+def _run_rason_extract(year=None, month=None):
+    if year is None or month is None:
+        date_start, _ = get_last_month_range()
+        year, month   = date_start.year, date_start.month
+    YEAR, MONTH = year, month
     OBS_DIR  = RASON_NAS_BASE / str(YEAR) / f"{MONTH:02d}" / "OBS"
     EVT_DIR  = RASON_NAS_BASE / str(YEAR) / f"{MONTH:02d}" / "EVT"
     OUT_FILE = Path(__file__).parent / f"rason_height_{YEAR}{MONTH:02d}.csv"
@@ -604,14 +695,18 @@ def _run_rason_extract():
     return rows, columns
 
 
-def _run_scraper():
+def _run_scraper(year, month):
+    date_start, date_end = month_range(year, month)
+    # Bulan berjalan: ambil data pibal hanya sampai hari ini
+    fetch_end = min(date_end, date.today())
     with _state_lock:
         _state.update({
             'running': True, 'done': False, 'error': None, 'warning': None, 'log_lines': [],
             'summary': None, 'summary_columns': None, 'raw_data': None, 'raw_columns': None,
             'rason_data': None, 'rason_columns': None,
-            'upper_air': None,
+            'upper_air': None, 'period': f"{year}-{month:02d}",
         })
+    _log(f"PERIODE: {period_label(year, month)} ({date_start:%d/%m/%Y} s/d {date_end:%d/%m/%Y})")
     login_ok      = False
     scraper_error = None
     pibal_summary = None   # pd.DataFrame, dipakai untuk merge akhir
@@ -633,11 +728,10 @@ def _run_scraper():
                 _log("=" * 50)
                 _log("STEP 2 : EXPORT DATA")
                 _log("=" * 50)
-                df = export_data(page)
+                df = export_data(page, date_start, fetch_end)
                 browser.close()
 
                 if df is not None and not df.empty:
-                    date_start, date_end = get_last_month_range()
                     pibal_summary = build_summary(df, date_start, date_end)
                     _log(f"\n[SUMMARY] {len(pibal_summary)} hari")
                     _log(pibal_summary.to_string(index=False))
@@ -655,7 +749,7 @@ def _run_scraper():
         _log("=" * 50)
         _log("STEP 3 : RASON HEIGHT EXTRACT")
         _log("=" * 50)
-        result = _run_rason_extract()
+        result = _run_rason_extract(year, month)
         if result:
             rason_rows, rason_cols = result
             with _state_lock:
@@ -666,7 +760,6 @@ def _run_scraper():
             _log("[WARN] RASON extract tidak menghasilkan data")
 
         _log("\n[STEP 4] Menggabungkan data Pibal + RASON...")
-        date_start, date_end = get_last_month_range()
         upper_air = build_upper_air(date_start, date_end, pibal_summary, rason_rows)
         with _state_lock:
             _state['upper_air'] = upper_air
@@ -697,11 +790,17 @@ def index():
 
 @app.route('/api/start', methods=['POST'])
 def start():
+    body = request.get_json(silent=True) or {}
+    try:
+        year, month = parse_period(body.get('periode') or request.args.get('periode'))
+    except ValueError as e:
+        return jsonify({'status': 'invalid', 'error': str(e)}), 400
     with _state_lock:
         if _state['running']:
             return jsonify({'status': 'already_running'}), 409
-    threading.Thread(target=_run_scraper, daemon=True).start()
-    return jsonify({'status': 'started'})
+        _state['running'] = True   # cegah dua klik beruntun memulai dua thread
+    threading.Thread(target=_run_scraper, args=(year, month), daemon=True).start()
+    return jsonify({'status': 'started', 'periode': f"{year}-{month:02d}"})
 
 
 @app.route('/api/logs')
@@ -716,6 +815,7 @@ def logs():
             'done': _state['done'],
             'error': _state['error'],
             'warning': _state['warning'],
+            'period': _state['period'],
         })
 
 
@@ -730,19 +830,31 @@ def results():
             'rason_data': _state.get('rason_data'),
             'rason_columns': _state.get('rason_columns'),
             'upper_air': _state.get('upper_air'),
+            'period': _state.get('period'),
         })
 
 
-@app.route('/api/download/ae31')
-def download_ae31():
+def _ae31_request_data():
+    """(upper_air, signers) dari state dan query string, atau (None, None) bila belum ada data."""
     with _state_lock:
         upper_air = _state.get('upper_air')
     if not upper_air:
-        return jsonify({'error': 'Belum ada data. Jalankan proses fetch terlebih dahulu.'}), 404
+        return None, None
     signers = {
         role: {f: request.args.get(f"{role}_{f}", "") for f in ("nama", "gelar", "nip")}
         for role in AE31_SIGNERS
     }
+    return upper_air, signers
+
+
+NO_DATA_MSG = 'Belum ada data. Jalankan proses fetch terlebih dahulu.'
+
+
+@app.route('/api/download/ae31')
+def download_ae31():
+    upper_air, signers = _ae31_request_data()
+    if not upper_air:
+        return jsonify({'error': NO_DATA_MSG}), 404
     buf, filename = build_ae31_xlsx(upper_air, signers)
     return send_file(
         buf,
@@ -750,6 +862,19 @@ def download_ae31():
         download_name=filename,
         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     )
+
+
+@app.route('/api/download/ae31pdf')
+def download_ae31_pdf():
+    upper_air, signers = _ae31_request_data()
+    if not upper_air:
+        return jsonify({'error': NO_DATA_MSG}), 404
+    try:
+        buf, filename = build_ae31_pdf(upper_air, signers)
+    except RuntimeError as e:
+        return jsonify({'error': str(e)}), 500
+    return send_file(buf, as_attachment=True, download_name=filename,
+                     mimetype='application/pdf')
 
 
 if __name__ == '__main__':
