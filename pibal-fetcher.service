@@ -1,10 +1,12 @@
+# systemd USER service: berjalan di sesi desktop agar Chrome (patchright, headless=False)
+# bisa tampil. Pasang di ~/.config/systemd/user/ lalu:
+#   systemctl --user daemon-reload && systemctl --user enable --now pibal-fetcher
 [Unit]
 Description=Pibal Fetcher AE31 — Biak BMKG
-After=network.target
+After=graphical-session.target network-online.target
+PartOf=graphical-session.target
 
 [Service]
-User=stametbiak
-Group=stametbiak
 WorkingDirectory=/home/stametbiak/py_script/pibalae31v2
 ExecStart=/home/stametbiak/py_script/pibalae31v2/.venv/bin/gunicorn app:app \
     --workers 1 \
@@ -17,4 +19,4 @@ Restart=on-failure
 RestartSec=5
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical-session.target

@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import re
 import shutil
 import subprocess
@@ -9,7 +10,7 @@ import threading
 from pathlib import Path
 from flask import Flask, render_template, jsonify, request, send_file
 from openpyxl import load_workbook
-from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+from patchright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 from datetime import date, timedelta, datetime as dt
 import pandas as pd
 
@@ -37,6 +38,9 @@ URL_LOGIN  = "https://bmkgsatu.bmkg.go.id/login"
 URL_EXPORT = "https://bmkgsatu.bmkg.go.id/exportdata"
 USERNAME   = "97560"
 PASSWORD   = "opr97560"
+# Profil Chrome khusus pibal-fetcher (terpisah dari Chrome pribadi); menyimpan sesi
+# BMKGSatu dan lolos-Cloudflare antar-fetch.
+CHROME_PROFILE = Path(__file__).resolve().parent / ".patchright-profile"
 
 
 def _log(msg: str):
@@ -45,6 +49,22 @@ def _log(msg: str):
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
+
+def matikan_pengelola_sandi(profil):
+    """Matikan pengelola kata sandi dan pemeriksaan kebocoran sandi di profil Chrome
+    otomatis ini saja, agar popup "Change your password" tidak merebut fokus."""
+    pref = Path(profil) / "Default" / "Preferences"
+    pref.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        data = json.loads(pref.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        data = {}
+    data["credentials_enable_service"] = False
+    prof = data.setdefault("profile", {})
+    prof["password_manager_enabled"] = False
+    prof["password_manager_leak_detection"] = False
+    pref.write_text(json.dumps(data), encoding="utf-8")
+
 
 def get_last_month_range():
     today = date.today()
@@ -164,7 +184,8 @@ def fill_date_range(page, date_start, date_end):
             if (!inp?._flatpickr) return 'no flatpickr';
             inp._flatpickr.setDate([s, e], true);
             return inp.value;
-        }""", [date_start.strftime("%Y-%m-%d"), date_end.strftime("%Y-%m-%d")])
+        }""", [date_start.strftime("%Y-%m-%d"), date_end.strftime("%Y-%m-%d")],
+            isolated_context=False)  # _flatpickr hanya ada di konteks halaman
         page.wait_for_timeout(400)
         if result and "no" not in result:
             _log(f"  Tanggal: {result}")
@@ -491,23 +512,33 @@ def login(page):
     _log(f"  Membuka: {URL_LOGIN}")
     page.goto(URL_LOGIN, timeout=60000, wait_until="domcontentloaded")
     page.wait_for_timeout(1500)
+    # Halaman login dijaga Cloudflare: tunggu verifikasi selesai dan kolom password tampil
+    # (maks. 30 detik). Jika sesi masih aktif, halaman sudah pindah ke dashboard.
+    if "login" in page.url.lower():
+        try:
+            page.wait_for_selector("input[type='password']", timeout=30000)
+        except PlaywrightTimeoutError:
+            _log("  [WARN] Kolom password tidak muncul dalam 30 detik")
     sel_u = fill_first(page, ["input[name='login-email']", "input[name='username']", "input[type='text']"], USERNAME)
     sel_p = fill_first(page, ["input[name='login-password']", "input[name='password']", "input[type='password']"], PASSWORD)
     sel_s = None
     if click_one(page, ["button[type='submit']", "button:has-text('Login')", "button:has-text('Masuk')"]):
         sel_s = "submit"
     _log(f"  user={sel_u}  pass={sel_p}  submit={sel_s}")
+    # Login BMKGSatu (Vue) dikirim di latar belakang lalu halaman berpindah sendiri:
+    # tunggu sampai URL tidak lagi memuat "login" (maks. 30 detik).
     try:
-        page.wait_for_load_state("domcontentloaded", timeout=15000)
+        page.wait_for_url(lambda u: "login" not in u.lower(), timeout=30000)
     except PlaywrightTimeoutError:
         pass
-    page.wait_for_timeout(2000)
+    page.wait_for_timeout(1000)
     url  = page.url
     body = page.inner_text("body")
     if "login" not in url.lower() or any(k in body.lower() for k in ["logout", "keluar", "dashboard"]):
         _log(f"  [OK] Login berhasil -> {url}")
         return True
     _log(f"  [GAGAL] Login gagal -> {url}")
+    _log(f"  Teks halaman: {' '.join(body.split())[:300]}")
     return False
 
 
@@ -713,15 +744,25 @@ def _run_scraper(year, month):
     rason_rows    = None   # list[dict], dipakai untuk merge akhir
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            # patchright: Chrome asli + profil persisten, tanpa user_agent/header kustom.
+            # headless=False: Chrome tampil di desktop server (layanan berjalan sebagai
+            # systemd user service di sesi grafis) agar lolos verifikasi Cloudflare.
+            matikan_pengelola_sandi(CHROME_PROFILE)
+            context = p.chromium.launch_persistent_context(
+                user_data_dir=str(CHROME_PROFILE),
+                channel="chrome",
+                headless=False,
+                no_viewport=True,
+                args=["--window-size=1280,900"],
+            )
+            page = context.pages[0] if context.pages else context.new_page()
 
             _log("=" * 50)
             _log("STEP 1 : LOGIN")
             _log("=" * 50)
             login_ok = login(page)
             if not login_ok:
-                browser.close()
+                context.close()
                 scraper_error = "Login gagal"
             else:
                 _log("")
@@ -729,7 +770,7 @@ def _run_scraper(year, month):
                 _log("STEP 2 : EXPORT DATA")
                 _log("=" * 50)
                 df = export_data(page, date_start, fetch_end)
-                browser.close()
+                context.close()
 
                 if df is not None and not df.empty:
                     pibal_summary = build_summary(df, date_start, date_end)
