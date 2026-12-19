@@ -79,6 +79,8 @@
     #upperAirTable thead tr.col-header th.col-pibal   { background:#eff6ff; color:#1e40af; }
     #upperAirTable thead tr.col-header th.col-rason   { background:#f0fdf4; color:#166534; }
     #upperAirTable tbody td { vertical-align: middle; font-size: 0.85rem; }
+    #upperAirTable tbody td.ua-ketinggian { text-align: right; }
+    #upperAirTable tbody td.ua-terminasi  { text-align: center; }
     #upperAirTable tbody tr:hover td { background: #f8fafc; }
 
     /* Empty state */
@@ -105,7 +107,7 @@
     .log-area::-webkit-scrollbar-track { background: #22262e; }
     .log-area::-webkit-scrollbar-thumb { background: #4a5568; border-radius: 3px; }
 
-    .th-copy-wrap { display:flex; align-items:center; gap:6px; justify-content:space-between; }
+    .th-copy-wrap { display:flex; align-items:center; gap:6px; justify-content:center; }
     .col-copy-all-wrap { display:flex; justify-content:center; }
   </style>
 </head>
@@ -207,8 +209,10 @@
                 <thead>
                   <tr class="grp-header">
                     <th class="grp-tanggal" rowspan="2">Tanggal</th>
-                    <th class="grp-pibal" colspan="4">Pibal</th>
-                    <th class="grp-rason" colspan="4">RASON</th>
+                    <th class="grp-rason" colspan="2">Rason 00:00</th>
+                    <th class="grp-pibal" colspan="2">Pibal 06:00</th>
+                    <th class="grp-rason" colspan="2">Rason 12:00</th>
+                    <th class="grp-pibal" colspan="2">Pibal 18:00</th>
                   </tr>
                   <tr class="col-header" id="upperAirColHeader"></tr>
                 </thead>
@@ -326,10 +330,10 @@ function copyText(text, msg) {
 }
 
 function copyAllUpperAir() {
-  const UA_KEYS = ['tanggal','pibal_h06','pibal_t06','pibal_h18','pibal_t18',
-                   'rason_h08','rason_t08','rason_h20','rason_t20'];
-  const UA_LABELS = ['Tanggal','Pibal K-06','Pibal T-06','Pibal K-18','Pibal T-18',
-                     'RASON K-00:00','RASON T-00:00','RASON K-12:00','RASON T-12:00'];
+  const UA_KEYS = ['tanggal','rason_h08','rason_t08','pibal_h06','pibal_t06',
+                   'rason_h20','rason_t20','pibal_h18','pibal_t18'];
+  const UA_LABELS = ['Tanggal','RASON K-00:00','RASON T-00:00','Pibal K-06','Pibal T-06',
+                     'RASON K-12:00','RASON T-12:00','Pibal K-18','Pibal T-18'];
   const header = UA_LABELS.join('\t');
   const rows   = upperAirData.map(r => UA_KEYS.map(k => r[k] ?? '').join('\t'));
   copyText([header, ...rows].join('\n'), `Semua data tersalin (${upperAirData.length} baris)`);
@@ -462,15 +466,16 @@ function clearLog() {
 }
 
 // ─── Build upper air table (Pibal + RASON merged) ────────────────────────────
+// Urutan kolom mengikuti laporan AE31 (PDF): RASON 00, Pibal 06, RASON 12, Pibal 18
 const UA_COLS = [
-  { key:'pibal_h06', label:'Ketinggian 06:00', cls:'col-pibal' },
-  { key:'pibal_t06', label:'Terminasi 06:00',  cls:'col-pibal' },
-  { key:'pibal_h18', label:'Ketinggian 18:00', cls:'col-pibal' },
-  { key:'pibal_t18', label:'Terminasi 18:00',  cls:'col-pibal' },
-  { key:'rason_h08', label:'Ketinggian 00:00', cls:'col-rason' },
-  { key:'rason_t08', label:'Terminasi 00:00',  cls:'col-rason' },
-  { key:'rason_h20', label:'Ketinggian 12:00', cls:'col-rason' },
-  { key:'rason_t20', label:'Terminasi 12:00',  cls:'col-rason' },
+  { key:'rason_h08', group:'Rason 00:00', label:'Ketinggian', cls:'col-rason' },
+  { key:'rason_t08', group:'Rason 00:00', label:'Terminasi',  cls:'col-rason' },
+  { key:'pibal_h06', group:'Pibal 06:00', label:'Ketinggian', cls:'col-pibal' },
+  { key:'pibal_t06', group:'Pibal 06:00', label:'Terminasi',  cls:'col-pibal' },
+  { key:'rason_h20', group:'Rason 12:00', label:'Ketinggian', cls:'col-rason' },
+  { key:'rason_t20', group:'Rason 12:00', label:'Terminasi',  cls:'col-rason' },
+  { key:'pibal_h18', group:'Pibal 18:00', label:'Ketinggian', cls:'col-pibal' },
+  { key:'pibal_t18', group:'Pibal 18:00', label:'Terminasi',  cls:'col-pibal' },
 ];
 
 function buildUpperAirTable(rows) {
@@ -506,6 +511,7 @@ function buildUpperAirTable(rows) {
     UA_COLS.forEach(c => {
       const td = document.createElement('td');
       const v  = row[c.key] ?? '';
+      td.className = c.label === 'Ketinggian' ? 'ua-ketinggian' : 'ua-terminasi';
       td.textContent = v;
       if (!v) td.style.color = '#adb5bd';
       tr.appendChild(td);
@@ -517,7 +523,7 @@ function buildUpperAirTable(rows) {
 function copyUACol(ci) {
   const c    = UA_COLS[ci];
   const vals = upperAirData.map(r => r[c.key] ?? '').join('\n');
-  copyText(vals, `Kolom "${c.label}" tersalin (${upperAirData.length} baris)`);
+  copyText(vals, `Kolom "${c.group} – ${c.label}" tersalin (${upperAirData.length} baris)`);
 }
 
 // ─── Penandatangan AE31 ───────────────────────────────────────────────────────

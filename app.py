@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import calendar as cal
+from copy import copy
 import threading
 from pathlib import Path
 from flask import Flask, render_template, jsonify, request, send_file
@@ -386,6 +387,14 @@ AE31_COLS = {
     "M": "pibal_h18", "N": "pibal_t18",
 }
 AE31_FIRST_ROW = 14   # baris tanggal 1
+AE31_ALASAN_COLS = "DFHJLN"   # kolom "Alasan", isinya rata tengah
+# Judul tabel: baris 12 (jenis + jam, sel gabungan 2 kolom) dan baris 13 (Ketinggian/Alasan)
+AE31_HEADERS = {
+    "C12": "Rason 00:00", "E12": "Pibal 00:00", "G12": "Pibal 06:00",
+    "I12": "Rason 12:00", "K12": "Pibal 12:00", "M12": "Pibal 18:00",
+    **{f"{c}13": "Ketinggian" for c in "CEGIKM"},
+    **{f"{c}13": "Alasan" for c in AE31_ALASAN_COLS},
+}
 
 # Penandatangan: sel (nama, NIP) dan isi default bila nama tidak diisi
 AE31_SIGNERS = {
@@ -440,6 +449,8 @@ def _fill_ae31_workbook(upper_air, signers=None):
     ws = wb.active
 
     ws["F9"] = f"{BULAN_ID[month]} {year}"
+    for ref, text in AE31_HEADERS.items():
+        ws[ref] = text
     today = date.today()
     ws["K47"] = f"Biak, {today.day} {BULAN_ID[today.month]} {today.year}"
 
@@ -458,6 +469,11 @@ def _fill_ae31_workbook(upper_air, signers=None):
         rec = by_day.get(day, {})
         for col, key in AE31_COLS.items():
             ws[f"{col}{row}"] = _ae31_value(rec.get(key))
+        for col in AE31_ALASAN_COLS:
+            cell = ws[f"{col}{row}"]
+            align = copy(cell.alignment)
+            align.horizontal = "center"
+            cell.alignment = align
 
     return wb, year, month
 
