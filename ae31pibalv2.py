@@ -1,5 +1,7 @@
+import json
 import sys
-from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+from pathlib import Path
+from patchright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 from datetime import date, timedelta
 import pandas as pd
 
@@ -13,6 +15,22 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
+def matikan_pengelola_sandi(profil):
+    """Matikan pengelola kata sandi dan pemeriksaan kebocoran sandi di profil Chrome
+    otomatis ini saja, agar popup "Change your password" tidak merebut fokus."""
+    pref = Path(profil) / "Default" / "Preferences"
+    pref.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        data = json.loads(pref.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        data = {}
+    data["credentials_enable_service"] = False
+    prof = data.setdefault("profile", {})
+    prof["password_manager_enabled"] = False
+    prof["password_manager_leak_detection"] = False
+    pref.write_text(json.dumps(data), encoding="utf-8")
+
 
 def get_last_month_range():
     today     = date.today()
@@ -120,7 +138,8 @@ def fill_date_range(page, date_start, date_end):
             if (!inp?._flatpickr) return 'no flatpickr';
             inp._flatpickr.setDate([s, e], true);
             return inp.value;
-        }""", [date_start.strftime("%Y-%m-%d"), date_end.strftime("%Y-%m-%d")])
+        }""", [date_start.strftime("%Y-%m-%d"), date_end.strftime("%Y-%m-%d")],
+            isolated_context=False)  # _flatpickr hanya ada di konteks halaman
         page.wait_for_timeout(400)
         if result and "no" not in result:
             print(f"  Tanggal: {result}")
@@ -255,11 +274,13 @@ def login(page):
         sel_s = "submit"
     print(f"  user={sel_u}  pass={sel_p}  submit={sel_s}")
 
+    # Login BMKGSatu (Vue) dikirim di latar belakang lalu halaman berpindah sendiri:
+    # tunggu sampai URL tidak lagi memuat "login" (maks. 30 detik).
     try:
-        page.wait_for_load_state("domcontentloaded", timeout=15000)
+        page.wait_for_url(lambda u: "login" not in u.lower(), timeout=30000)
     except PlaywrightTimeoutError:
         pass
-    page.wait_for_timeout(2000)
+    page.wait_for_timeout(1000)
     screenshot(page, "01_after_login.png")
 
     url  = page.url
@@ -350,12 +371,17 @@ def export_data(page):
         screenshot(page, "06_fetch_gagal.png")
         return None
 
-    print("  Menunggu hasil server...")
+    print("  Menunggu hasil server (maks. 120 detik)...")
+    # Sebelum data datang, tabel hanya berisi satu sel placeholder
+    # "Data tidak tersedia untuk filter terpilih".
     try:
-        page.wait_for_load_state("networkidle", timeout=30000)
+        page.wait_for_function(
+            """() => [...document.querySelectorAll("table[role='table'] tbody tr")]
+                      .some(tr => tr.querySelectorAll('td').length > 1)""",
+            timeout=120000)
     except PlaywrightTimeoutError:
-        pass
-    page.wait_for_timeout(2000)
+        print("  [INFO] Tabel tetap kosong setelah 120 detik (tidak ada data?)")
+    page.wait_for_timeout(1000)
     screenshot(page, "06_hasil_fetch.png")
 
     # ── Scrape -> DataFrame ───────────────────────────────────────────────────
@@ -385,14 +411,23 @@ def export_data(page):
 
 def run():
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        page    = browser.new_page(viewport={"width": 1280, "height": 900})
+        # Setelan anjuran patchright: Chrome asli, profil persisten, headless=False,
+        # no_viewport, tanpa user_agent/header kustom.
+        matikan_pengelola_sandi(".patchright-profile")
+        context = p.chromium.launch_persistent_context(
+            user_data_dir=".patchright-profile",
+            channel="chrome",
+            headless=False,
+            no_viewport=True,
+            args=["--window-size=1280,900"],
+        )
+        page = context.pages[0] if context.pages else context.new_page()
 
         print("=" * 50)
         print("STEP 1 : LOGIN")
         print("=" * 50)
         if not login(page):
-            browser.close()
+            context.close()
             return
 
         print("\n" + "=" * 50)
@@ -400,7 +435,7 @@ def run():
         print("=" * 50)
         export_data(page)
 
-        browser.close()
+        context.close()
 
 
 if __name__ == "__main__":
