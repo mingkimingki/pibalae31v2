@@ -227,15 +227,15 @@
           <div class="card-body">
             <div class="row g-2 mb-3">
               <div class="col-12 small fw-semibold text-secondary">Kepala Stasiun</div>
-              <div class="col-md-5"><input class="form-control form-control-sm signer-input" id="kepala_nama" placeholder="Luwi Agung Prasaja" aria-label="Nama kepala stasiun"></div>
-              <div class="col-md-2"><input class="form-control form-control-sm signer-input" id="kepala_gelar" placeholder="S.Si" aria-label="Gelar kepala stasiun"></div>
-              <div class="col-md-5"><input class="form-control form-control-sm signer-input" id="kepala_nip" placeholder="NIP 196607151991031020" inputmode="numeric" aria-label="NIP kepala stasiun"></div>
+              <div class="col-md-5"><input class="form-control form-control-sm signer-input" id="kepala_nama" placeholder="{{ signer_ph.kepala.nama }}" aria-label="Nama kepala stasiun"></div>
+              <div class="col-md-2"><input class="form-control form-control-sm signer-input" id="kepala_gelar" placeholder="{{ signer_ph.kepala.gelar }}" aria-label="Gelar kepala stasiun"></div>
+              <div class="col-md-5"><input class="form-control form-control-sm signer-input" id="kepala_nip" placeholder="{{ signer_ph.kepala.nip }}" inputmode="numeric" aria-label="NIP kepala stasiun"></div>
             </div>
             <div class="row g-2 mb-3">
               <div class="col-12 small fw-semibold text-secondary">Pembuat Laporan</div>
-              <div class="col-md-5"><input class="form-control form-control-sm signer-input" id="pembuat_nama" placeholder="Eka Putra Kurnia" aria-label="Nama pembuat laporan"></div>
-              <div class="col-md-2"><input class="form-control form-control-sm signer-input" id="pembuat_gelar" placeholder="Gelar" aria-label="Gelar pembuat laporan"></div>
-              <div class="col-md-5"><input class="form-control form-control-sm signer-input" id="pembuat_nip" placeholder="NIP 198209012008121001" inputmode="numeric" aria-label="NIP pembuat laporan"></div>
+              <div class="col-md-5"><input class="form-control form-control-sm signer-input" id="pembuat_nama" placeholder="{{ signer_ph.pembuat.nama }}" aria-label="Nama pembuat laporan"></div>
+              <div class="col-md-2"><input class="form-control form-control-sm signer-input" id="pembuat_gelar" placeholder="{{ signer_ph.pembuat.gelar }}" aria-label="Gelar pembuat laporan"></div>
+              <div class="col-md-5"><input class="form-control form-control-sm signer-input" id="pembuat_nip" placeholder="{{ signer_ph.pembuat.nip }}" inputmode="numeric" aria-label="NIP pembuat laporan"></div>
             </div>
             <div class="d-flex justify-content-end gap-2">
               <button class="btn btn-sm btn-outline-secondary" onclick="resetSigners()">

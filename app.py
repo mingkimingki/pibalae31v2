@@ -390,9 +390,9 @@ AE31_FIRST_ROW = 14   # baris tanggal 1
 # Penandatangan: sel (nama, NIP) dan isi default bila nama tidak diisi
 AE31_SIGNERS = {
     "kepala":  {"cells": ("B52", "B53"),
-                "default": ("Luwi Agung Prasaja, S.Si", "NIP. 196607151991031020")},
+                "default": ("Agung Sudiono Abadi, S.Si", "NIP.197610101999031001")},
     "pembuat": {"cells": ("K52", "K53"),
-                "default": ("Eka Putra Kurnia", "NIP.198209012008121001")},
+                "default": ("Joko Purwanto, S.Tr", "NIP.199012262013121001")},
 }
 
 
@@ -402,6 +402,18 @@ def _signer_text(role, nama="", gelar="", nip=""):
     if not nama:
         return AE31_SIGNERS[role]["default"]
     return (f"{nama}, {gelar}" if gelar else nama), (f"NIP. {nip}" if nip else "")
+
+
+def _signer_placeholders():
+    """Pecah default AE31_SIGNERS menjadi placeholder nama/gelar/NIP untuk form di halaman."""
+    out = {}
+    for role, cfg in AE31_SIGNERS.items():
+        nama_full, nip_full = cfg["default"]
+        nama, _, gelar = nama_full.partition(", ")
+        nip = nip_full.replace("NIP.", "").replace("NIP", "").strip()
+        out[role] = {"nama": nama.strip(), "gelar": gelar.strip() or "Gelar",
+                     "nip": f"NIP {nip}" if nip else "NIP"}
+    return out
 
 
 def _ae31_value(val):
@@ -826,7 +838,7 @@ def _run_scraper(year, month):
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    return render_template('index.html', signer_ph=_signer_placeholders())
 
 
 @app.route('/api/start', methods=['POST'])
