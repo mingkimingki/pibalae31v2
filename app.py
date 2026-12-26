@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from flask import Flask, render_template, jsonify, request, send_file
 from openpyxl import load_workbook
+from openpyxl.styles import Alignment, Border, Font, Side
 from patchright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 from datetime import date, timedelta, datetime as dt
 import pandas as pd
@@ -390,20 +391,30 @@ AE31_COLS = {
     "M": "pibal_h18", "N": "pibal_t18",
 }
 AE31_FIRST_ROW = 14   # baris tanggal 1
-AE31_ALASAN_COLS = "DFHJLN"   # kolom "Alasan", isinya rata tengah
-# Judul tabel: baris 12 (jenis + jam, sel gabungan 2 kolom) dan baris 13 (Ketinggian/Alasan)
-AE31_HEADERS = {
-    "C12": "Rason 00:00", "E12": "Pibal 00:00", "G12": "Pibal 06:00",
-    "I12": "Rason 12:00", "K12": "Pibal 12:00", "M12": "Pibal 18:00",
-    **{f"{c}13": "Ketinggian" for c in "CEGIKM"},
-    **{f"{c}13": "Alasan" for c in AE31_ALASAN_COLS},
-}
+AE31_TINGGI_COLS = "CEGIKM"   # kolom ketinggian, isinya rata kanan
+# Pemisah ribuan titik (421 = Indonesia); di Excel mengikuti pengaturan regional komputer
+AE31_FORMAT_TINGGI = "[$-421]#,##0"
+AE31_GARIS = Border(**{sisi: Side(style="thin") for sisi in ("left", "right", "top", "bottom")})
+
+# Keterangan kode Alasan di bawah tabel: (kolom B, kolom C dst.) per baris.
+# Kode Piball dari legenda template, kode Rason dari catatan EVT alat MGPS2.
+AE31_KET_ROW = 46
+AE31_KETERANGAN = [
+    ("Keterangan Alasan:", ""),
+    ("Piball", ": RA = hujan; MLC = Low Cloud (awan rendah); LIC = Lost In Cloud (balon masuk awan);"),
+    ("", "  Hz = kabut; BB = balon pecah; GA = masalah alat; LL = lain-lain"),
+    ("Rason", ": I.P = balon pecah; M.T = data GPS atau suhu hilang; N.S = sinyal hilang;"),
+    ("", "  P.D = tekanan tidak berubah; A.R = penyebab tidak diketahui"),
+]
+# Blok tanda tangan template (baris 47-53) digeser turun agar keterangan muat
+AE31_TTD_RANGE = "B47:N53"
+AE31_TTD_GESER = 6
 
 # Penandatangan: sel (nama, NIP) dan isi default bila nama tidak diisi
 AE31_SIGNERS = {
-    "kepala":  {"cells": ("B52", "B53"),
+    "kepala":  {"cells": ("B58", "B59"),
                 "default": ("Agung Sudiono Abadi, S.Si", "NIP.197610101999031001")},
-    "pembuat": {"cells": ("K52", "K53"),
+    "pembuat": {"cells": ("K58", "K59"),
                 "default": ("Joko Purwanto, S.Tr", "NIP.199012262013121001")},
 }
 
@@ -439,6 +450,27 @@ def _ae31_value(val):
         return val
 
 
+def _tulis_keterangan_ae31(ws):
+    """Geser blok tanda tangan ke bawah, lalu tulis keterangan kode Alasan di bawah tabel."""
+    # move_range tidak ikut memindahkan sel gabungan: lepas dulu, gabungkan lagi sesudahnya
+    awal = int(re.search(r"\d+", AE31_TTD_RANGE).group())
+    gabungan = [r for r in ws.merged_cells.ranges if r.min_row >= awal]
+    for r in gabungan:
+        ws.unmerge_cells(r.coord)
+    ws.move_range(AE31_TTD_RANGE, rows=AE31_TTD_GESER)
+    for r in gabungan:
+        r.shift(row_shift=AE31_TTD_GESER)
+        ws.merge_cells(r.coord)
+
+    for i, (kode, teks) in enumerate(AE31_KETERANGAN):
+        for col, isi in (("B", kode), ("C", teks)):
+            if isi:
+                cell = ws[f"{col}{AE31_KET_ROW + i}"]
+                cell.value = isi
+                cell.font = Font(name="Arial", size=9, bold=(i == 0))
+                cell.alignment = Alignment(horizontal="left", vertical="center")
+
+
 def _fill_ae31_workbook(upper_air, signers=None):
     """Isi template AE31.xlsx dengan data upper_air, kembalikan (workbook, year, month).
 
@@ -451,11 +483,10 @@ def _fill_ae31_workbook(upper_air, signers=None):
     wb = load_workbook(AE31_TEMPLATE, keep_links=False)
     ws = wb.active
 
+    _tulis_keterangan_ae31(ws)
     ws["F9"] = f"{BULAN_ID[month]} {year}"
-    for ref, text in AE31_HEADERS.items():
-        ws[ref] = text
     today = date.today()
-    ws["K47"] = f"Biak, {today.day} {BULAN_ID[today.month]} {today.year}"
+    ws["K53"] = f"Biak, {today.day} {BULAN_ID[today.month]} {today.year}"
 
     for role, cfg in AE31_SIGNERS.items():
         nama_txt, nip_txt = _signer_text(role, **(signers or {}).get(role, {}))
@@ -466,17 +497,21 @@ def _fill_ae31_workbook(upper_air, signers=None):
     by_day = {dt.strptime(r["tanggal"], "%d/%m/%Y").day: r for r in upper_air}
     for day in range(1, 32):
         row = AE31_FIRST_ROW + day - 1
+        for col in "BCDEFGHIJKLMN":
+            cell = ws[f"{col}{row}"]
+            cell.border = AE31_GARIS
+            if col != "B":
+                align = copy(cell.alignment)
+                align.horizontal = "right" if col in AE31_TINGGI_COLS else "center"
+                cell.alignment = align
+            if col in AE31_TINGGI_COLS:
+                cell.number_format = AE31_FORMAT_TINGGI
         if day > total_days:
             ws[f"B{row}"] = None
             continue
         rec = by_day.get(day, {})
         for col, key in AE31_COLS.items():
             ws[f"{col}{row}"] = _ae31_value(rec.get(key))
-        for col in AE31_ALASAN_COLS:
-            cell = ws[f"{col}{row}"]
-            align = copy(cell.alignment)
-            align.horizontal = "center"
-            cell.alignment = align
 
     return wb, year, month
 
@@ -490,7 +525,7 @@ def build_ae31_xlsx(upper_air, signers=None):
     return buf, f"AE31_{year}{month:02d}.xlsx"
 
 
-AE31_PRINT_AREA = "B2:N53"   # kolom P:S (legenda alasan) tidak ikut dicetak
+AE31_PRINT_AREA = "B2:N59"   # kolom P:S (legenda alasan) tidak ikut dicetak
 SOFFICE_TIMEOUT = 120
 
 
