@@ -45,6 +45,7 @@ PASSWORD   = "opr97560"
 # Profil Chrome khusus pibal-fetcher (terpisah dari Chrome pribadi); menyimpan sesi
 # BMKGSatu dan lolos-Cloudflare antar-fetch.
 CHROME_PROFILE = Path(__file__).resolve().parent / ".patchright-profile"
+DATA_PIBAL = Path(__file__).resolve().parent / "data" / "pibal"   # CSV hasil tarikan Pibal
 DATA_RASON = Path(__file__).resolve().parent / "data" / "rason"   # CSV hasil ekstrak Rason
 SISA_TOKEN_MIN = 3600   # detik; di bawah ini login ulang agar sesi tidak habis di tengah fetch
 
@@ -335,6 +336,25 @@ def build_summary(df, date_start, date_end):
         })
         d += timedelta(days=1)
     return pd.DataFrame(records)
+
+
+def simpan_csv_pibal(df, summary, year, month):
+    """Simpan data mentah dan ringkasan Pibal ke data/pibal/ (menimpa berkas periode yang sama).
+
+    Gagal menulis hanya dicatat di log, tidak menghentikan fetch.
+    """
+    # Judul "Lapisan" dipertahankan agar sama dengan CSV ringkasan terdahulu
+    ringkas = summary.rename(columns=lambda k: k.replace("Ketinggian", "Lapisan"))
+    try:
+        DATA_PIBAL.mkdir(parents=True, exist_ok=True)
+        for nama, tabel in (("pibal", df), ("pibal_summary", ringkas)):
+            tujuan = DATA_PIBAL / f"{nama}_{year}{month:02d}.csv"
+            sementara = tujuan.with_suffix(".tmp")
+            tabel.to_csv(sementara, index=False, encoding="utf-8-sig")
+            sementara.replace(tujuan)
+            _log(f"  [OK] Disimpan: {tujuan}  ({len(tabel)} baris)")
+    except OSError as e:
+        _log(f"  [WARN] CSV Pibal gagal disimpan: {e}")
 
 
 def _m_to_feet100(val):
@@ -898,6 +918,7 @@ def _run_scraper(year, month):
                     pibal_summary = build_summary(df, date_start, date_end)
                     _log(f"\n[SUMMARY] {len(pibal_summary)} hari")
                     _log(pibal_summary.to_string(index=False))
+                    simpan_csv_pibal(df, pibal_summary, year, month)
                     with _state_lock:
                         _state['summary'] = [{k: str(v) for k, v in row.items()} for row in pibal_summary.to_dict('records')]
                         _state['summary_columns'] = list(pibal_summary.columns)
