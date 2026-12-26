@@ -407,9 +407,12 @@ AE31_KETERANGAN = [
     ("Rason", ": I.P = balon pecah; M.T = data GPS atau suhu hilang; N.S = sinyal hilang;"),
     ("", "  P.D = tekanan tidak berubah; A.R = penyebab tidak diketahui"),
 ]
+# Legenda lama di kanan tabel pada template; sudah digantikan keterangan di bawah tabel
+AE31_LEGENDA_LAMA = "O11:S46"
 # Blok tanda tangan template (baris 47-53) digeser turun agar keterangan muat
 AE31_TTD_RANGE = "B47:N53"
 AE31_TTD_GESER = 6
+AE31_PRINT_AREA = "B2:N59"
 
 # Penandatangan: sel (nama, NIP) dan isi default bila nama tidak diisi
 AE31_SIGNERS = {
@@ -472,6 +475,19 @@ def _tulis_keterangan_ae31(ws):
                 cell.alignment = Alignment(horizontal="left", vertical="center")
 
 
+def _atur_cetak_ae31(ws):
+    """Cetak satu halaman A4 tegak, berlaku untuk XLS dan PDF."""
+    ws.print_area = AE31_PRINT_AREA
+    ws.page_setup.orientation = "portrait"
+    ws.page_setup.paperSize   = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth  = 1
+    ws.page_setup.fitToHeight = 1
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_options.horizontalCentered = True
+    ws.page_margins.left = ws.page_margins.right = 0.4
+    ws.page_margins.top = ws.page_margins.bottom = 0.5
+
+
 def _fill_ae31_workbook(upper_air, signers=None):
     """Isi template AE31.xlsx dengan data upper_air, kembalikan (workbook, year, month).
 
@@ -484,6 +500,10 @@ def _fill_ae31_workbook(upper_air, signers=None):
     wb = load_workbook(AE31_TEMPLATE, keep_links=False)
     ws = wb.active
 
+    for baris in ws[AE31_LEGENDA_LAMA]:
+        for cell in baris:
+            cell.value = None
+            cell.style = "Normal"
     _tulis_keterangan_ae31(ws)
     ws["F9"] = f"{BULAN_ID[month]} {year}"
     today = date.today()
@@ -514,6 +534,7 @@ def _fill_ae31_workbook(upper_air, signers=None):
         for col, key in AE31_COLS.items():
             ws[f"{col}{row}"] = _ae31_value(rec.get(key))
 
+    _atur_cetak_ae31(ws)
     return wb, year, month
 
 
@@ -526,12 +547,11 @@ def build_ae31_xlsx(upper_air, signers=None):
     return buf, f"AE31_{year}{month:02d}.xlsx"
 
 
-AE31_PRINT_AREA = "B2:N59"   # kolom P:S (legenda alasan) tidak ikut dicetak
 SOFFICE_TIMEOUT = 120
 
 
 def build_ae31_pdf(upper_air, signers=None):
-    """Isi template AE31, atur halaman cetak, lalu konversi ke PDF via LibreOffice.
+    """Isi template AE31, lalu konversi ke PDF via LibreOffice.
 
     Kembalikan (BytesIO .pdf, nama file). RuntimeError bila konversi gagal.
     """
@@ -540,16 +560,6 @@ def build_ae31_pdf(upper_air, signers=None):
         raise RuntimeError("LibreOffice (soffice) tidak ditemukan di server")
 
     wb, year, month = _fill_ae31_workbook(upper_air, signers)
-    ws = wb.active
-    ws.print_area = AE31_PRINT_AREA
-    ws.page_setup.orientation = "portrait"
-    ws.page_setup.paperSize   = ws.PAPERSIZE_A4
-    ws.page_setup.fitToWidth  = 1
-    ws.page_setup.fitToHeight = 1
-    ws.sheet_properties.pageSetUpPr.fitToPage = True
-    ws.print_options.horizontalCentered = True
-    ws.page_margins.left = ws.page_margins.right = 0.4
-    ws.page_margins.top = ws.page_margins.bottom = 0.5
 
     name = f"AE31_{year}{month:02d}"
     with tempfile.TemporaryDirectory(prefix="ae31pdf_") as tmp:
