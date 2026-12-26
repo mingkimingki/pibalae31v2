@@ -45,6 +45,7 @@ PASSWORD   = "opr97560"
 # Profil Chrome khusus pibal-fetcher (terpisah dari Chrome pribadi); menyimpan sesi
 # BMKGSatu dan lolos-Cloudflare antar-fetch.
 CHROME_PROFILE = Path(__file__).resolve().parent / ".patchright-profile"
+DATA_RASON = Path(__file__).resolve().parent / "data" / "rason"   # CSV hasil ekstrak Rason
 SISA_TOKEN_MIN = 3600   # detik; di bawah ini login ulang agar sesi tidak habis di tengah fetch
 
 
@@ -782,7 +783,7 @@ def _run_rason_extract(year=None, month=None):
     YEAR, MONTH = year, month
     OBS_DIR  = RASON_NAS_BASE / str(YEAR) / f"{MONTH:02d}" / "OBS"
     EVT_DIR  = RASON_NAS_BASE / str(YEAR) / f"{MONTH:02d}" / "EVT"
-    OUT_FILE = Path(__file__).parent / f"rason_height_{YEAR}{MONTH:02d}.csv"
+    OUT_FILE = DATA_RASON / f"rason_height_{YEAR}{MONTH:02d}.csv"
 
     _log(f"  OBS_DIR : {OBS_DIR}")
     _log(f"  OUT_FILE: {OUT_FILE}")
@@ -827,6 +828,7 @@ def _run_rason_extract(year=None, month=None):
         }))
 
     columns = ["tanggal", "height_08", "terminasi_08", "height_20", "terminasi_20"]
+    OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(OUT_FILE, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=columns)
         writer.writeheader()

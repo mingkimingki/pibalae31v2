@@ -15,7 +15,7 @@ NAS_BASE = Path("/home/stametbiak/NAS-BIAK-RASON/Data")
 YEAR, MONTH = last_month()
 OBS_DIR  = NAS_BASE / str(YEAR) / f"{MONTH:02d}" / "OBS"
 EVT_DIR  = NAS_BASE / str(YEAR) / f"{MONTH:02d}" / "EVT"
-OUT_FILE = Path(__file__).parent / f"rason_height_{YEAR}{MONTH:02d}.csv"
+OUT_FILE = Path(__file__).resolve().parent.parent / "data" / "rason" / f"rason_height_{YEAR}{MONTH:02d}.csv"
 
 def parse_filename(name):
     """F2026050108S5112506.TWN -> tanggal=2026-05-01, jam=08"""
@@ -92,6 +92,7 @@ for day in range(1, total_days + 1):
         "height_20"    : "", "terminasi_20": "",
     }))
 
+OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
 with open(OUT_FILE, "w", newline="", encoding="utf-8-sig") as f:
     writer = csv.DictWriter(
         f, fieldnames=["tanggal","height_08","terminasi_08","height_20","terminasi_20"]

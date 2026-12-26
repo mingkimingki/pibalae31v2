@@ -9,6 +9,8 @@ URL_LOGIN  = "https://bmkgsatu.bmkg.go.id/login"
 URL_EXPORT = "https://bmkgsatu.bmkg.go.id/exportdata"
 USERNAME   = "97560"
 PASSWORD   = "opr97560"
+ROOT       = Path(__file__).resolve().parent.parent   # folder utama proyek
+DATA_PIBAL = ROOT / "data" / "pibal"
 DEBUG      = False  # True -> simpan screenshot tiap langkah
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -252,7 +254,7 @@ def build_summary_csv(df, date_start, date_end):
         d += timedelta(days=1)
 
     summary  = pd.DataFrame(records)
-    out_file = f"pibal_summary_{date_start:%Y%m}.csv"
+    out_file = DATA_PIBAL / f"pibal_summary_{date_start:%Y%m}.csv"
     summary.to_csv(out_file, index=False, encoding="utf-8-sig")
 
     print(f"\n[SUMMARY] {out_file} ({len(summary)} hari)")
@@ -389,7 +391,8 @@ def export_data(page):
 
     df = scrape_table_all_pages(page)
     if df is not None and not df.empty:
-        csv_file = f"pibal_{date_start:%Y%m}.csv"
+        DATA_PIBAL.mkdir(parents=True, exist_ok=True)
+        csv_file = DATA_PIBAL / f"pibal_{date_start:%Y%m}.csv"
         df.to_csv(csv_file, index=False, encoding="utf-8-sig")
         print(f"\n[SUCCESS] {len(df)} baris data.")
         print(f"  Kolom   : {list(df.columns)}")
@@ -413,9 +416,9 @@ def run():
     with sync_playwright() as p:
         # Setelan anjuran patchright: Chrome asli, profil persisten, headless=False,
         # no_viewport, tanpa user_agent/header kustom.
-        matikan_pengelola_sandi(".patchright-profile")
+        matikan_pengelola_sandi(ROOT / ".patchright-profile")
         context = p.chromium.launch_persistent_context(
-            user_data_dir=".patchright-profile",
+            user_data_dir=str(ROOT / ".patchright-profile"),
             channel="chrome",
             headless=False,
             no_viewport=True,
