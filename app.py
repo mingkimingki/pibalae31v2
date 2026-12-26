@@ -1,3 +1,4 @@
+import base64
 import csv
 import io
 import json
@@ -8,6 +9,7 @@ import tempfile
 import calendar as cal
 from copy import copy
 import threading
+import time
 from pathlib import Path
 from flask import Flask, render_template, jsonify, request, send_file
 from openpyxl import load_workbook
@@ -42,6 +44,7 @@ PASSWORD   = "opr97560"
 # Profil Chrome khusus pibal-fetcher (terpisah dari Chrome pribadi); menyimpan sesi
 # BMKGSatu dan lolos-Cloudflare antar-fetch.
 CHROME_PROFILE = Path(__file__).resolve().parent / ".patchright-profile"
+SISA_TOKEN_MIN = 3600   # detik; di bawah ini login ulang agar sesi tidak habis di tengah fetch
 
 
 def _log(msg: str):
@@ -536,23 +539,65 @@ def build_ae31_pdf(upper_air, signers=None):
     return buf, f"{name}.pdf"
 
 
-def login(page):
+def _sisa_token_detik(page):
+    """Sisa masa berlaku accessToken (JWT) di localStorage, atau None bila tidak ada."""
+    nilai = page.evaluate("""() => {
+        const v = localStorage.getItem('accessToken');
+        if (v) return v;
+        for (let i = 0; i < localStorage.length; i++) {
+            const x = localStorage.getItem(localStorage.key(i)) || '';
+            if (x.includes('eyJ')) return x;
+        }
+        return null;
+    }""")
+    m = re.search(r"eyJ[\w-]+\.(eyJ[\w-]+)\.[\w-]+", nilai or "")
+    if not m:
+        return None
+    try:
+        isi = m.group(1) + "=" * (-len(m.group(1)) % 4)
+        return json.loads(base64.urlsafe_b64decode(isi))["exp"] - time.time()
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _buka_login(page):
+    """Buka halaman login; tunggu kolom password tampil (Cloudflare, maks. 30 detik)
+    atau halaman dialihkan ke dashboard karena masih ada sesi tersimpan."""
     _log(f"  Membuka: {URL_LOGIN}")
     page.goto(URL_LOGIN, timeout=60000, wait_until="domcontentloaded")
     page.wait_for_timeout(1500)
-    # Halaman login dijaga Cloudflare: tunggu verifikasi selesai dan kolom password tampil
-    # (maks. 30 detik). Jika sesi masih aktif, halaman sudah pindah ke dashboard.
     if "login" in page.url.lower():
         try:
             page.wait_for_selector("input[type='password']", timeout=30000)
         except PlaywrightTimeoutError:
-            _log("  [WARN] Kolom password tidak muncul dalam 30 detik")
+            if "login" in page.url.lower():
+                _log("  [WARN] Kolom password tidak muncul dalam 30 detik")
+
+
+def login(page):
+    _buka_login(page)
+
+    # Patokannya masa berlaku token, bukan pengalihan halaman: BMKGSatu tetap mengalihkan
+    # ke dashboard walau token habis, lalu pop up "sesi habis" menutupi halaman.
+    sisa = _sisa_token_detik(page)
+    if sisa is not None and sisa > SISA_TOKEN_MIN:
+        _log(f"  [OK] Sesi masih berlaku ({sisa / 3600:.1f} jam lagi), login dilewati")
+        return True
+    if sisa is not None or "login" not in page.url.lower():
+        # Hanya sesi BMKGSatu yang dihapus; cookie Cloudflare tetap tersimpan.
+        _log("  Sesi lama habis atau hampir habis, login ulang...")
+        page.evaluate("() => { localStorage.clear(); sessionStorage.clear(); }")
+        _buka_login(page)
+
     sel_u = fill_first(page, ["input[name='login-email']", "input[name='username']", "input[type='text']"], USERNAME)
     sel_p = fill_first(page, ["input[name='login-password']", "input[name='password']", "input[type='password']"], PASSWORD)
     sel_s = None
     if click_one(page, ["button[type='submit']", "button:has-text('Login')", "button:has-text('Masuk')"]):
         sel_s = "submit"
     _log(f"  user={sel_u}  pass={sel_p}  submit={sel_s}")
+    if not (sel_u and sel_p and sel_s):
+        _log(f"  [GAGAL] Formulir login tidak terisi -> {page.url}")
+        return False
     # Login BMKGSatu (Vue) dikirim di latar belakang lalu halaman berpindah sendiri:
     # tunggu sampai URL tidak lagi memuat "login" (maks. 30 detik).
     try:
@@ -580,7 +625,9 @@ def export_data(page, date_start=None, date_end=None):
 
     for step, label, option in [("[1]", "Kategori", "Meteorologi"), ("[2]", "Form", "Pibal")]:
         _log(f"\n{step} {label}")
-        select_vselect(page, label, option)
+        if not select_vselect(page, label, option):
+            _log(f"  [GAGAL] '{label}' tidak bisa dipilih, pengambilan data dihentikan")
+            return None
 
     _log("\n[3] Group Parameter")
     try:
