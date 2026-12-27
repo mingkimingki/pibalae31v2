@@ -40,8 +40,18 @@ python3 -m venv .venv
 .venv/bin/pip install flask gunicorn openpyxl pandas patchright
 ```
 
-Akun BMKGSatu, lokasi NAS, dan penandatangan bawaan diatur lewat konstanta di
-`app.py`: `USERNAME`, `PASSWORD`, `RASON_NAS_BASE`, dan `AE31_SIGNERS`.
+Buat berkas `.env` di folder proyek berisi akun BMKGSatu, lalu batasi aksesnya
+dengan `chmod 600 .env`. Berkas ini tidak disimpan di git.
+
+```
+BMKGSATU_USERNAME=<username>
+BMKGSATU_PASSWORD=<password>
+```
+
+`.env` dibaca setiap kali login, jadi penggantian password tidak memerlukan restart.
+
+Lokasi NAS dan penandatangan bawaan diatur lewat konstanta di `app.py`:
+`RASON_NAS_BASE` dan `AE31_SIGNERS`.
 
 ### Menjalankan sebagai layanan
 
@@ -81,6 +91,7 @@ systemctl --user stop pibal-fetcher
 | `app.py` | Seluruh logika: fetch, ekstrak Rason, pembuatan laporan, dan rute web |
 | `templates/index.html` | Halaman web |
 | `AE31.xlsx` | Template laporan; wajib ada |
+| `.env` | Akun BMKGSatu; dibuat sendiri, tidak ada di git |
 | `deploy/` | Berkas layanan systemd |
 | `arsip/` | Skrip lama yang berdiri sendiri; tidak dipakai `app.py` |
 | `data/pibal/` | CSV hasil fetch Pibal |
@@ -88,7 +99,7 @@ systemctl --user stop pibal-fetcher
 | `logs/` | Log akses dan galat gunicorn |
 | `.patchright-profile/` | Profil Chrome khusus aplikasi, berisi sesi BMKGSatu |
 
-`data/`, `logs/`, `.venv/`, dan `.patchright-profile/` tidak disimpan di git.
+`.env`, `data/`, `logs/`, `.venv/`, dan `.patchright-profile/` tidak disimpan di git.
 
 ## Berkas data
 
@@ -120,7 +131,7 @@ Data Rason dibaca dari `Data/YYYY/MM/` di NAS: ketinggian dari baris data terakh
 
 | Gejala | Yang diperiksa |
 |---|---|
-| `Login gagal` | Akun di `app.py`, dan apakah jendela Chrome tertahan di verifikasi Cloudflare |
+| `Login gagal` | Akun di `.env`, dan apakah jendela Chrome tertahan di verifikasi Cloudflare |
 | Peringatan data Pibal gagal diambil | Baris `[WARN]`/`[GAGAL]` di Log Proses, lalu fetch ulang |
 | `OBS_DIR tidak ditemukan`, kolom Rason kosong | NAS ter-mount dan folder bulan tersebut ada |
 | Chrome tidak terbuka | Layanan berjalan dengan `systemctl --user` dan sesi desktop aktif |

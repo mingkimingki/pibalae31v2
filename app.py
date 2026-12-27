@@ -40,8 +40,7 @@ _state_lock = threading.Lock()
 
 URL_LOGIN  = "https://bmkgsatu.bmkg.go.id/login"
 URL_EXPORT = "https://bmkgsatu.bmkg.go.id/exportdata"
-USERNAME   = "97560"
-PASSWORD   = "opr97560"
+ENV_FILE   = Path(__file__).resolve().parent / ".env"   # kredensial BMKGSatu, tidak masuk git
 # Profil Chrome khusus pibal-fetcher (terpisah dari Chrome pribadi); menyimpan sesi
 # BMKGSatu dan lolos-Cloudflare antar-fetch.
 CHROME_PROFILE = Path(__file__).resolve().parent / ".patchright-profile"
@@ -56,6 +55,20 @@ def _log(msg: str):
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
+
+def baca_kredensial():
+    """(username, password) BMKGSatu dari berkas .env. RuntimeError bila tidak lengkap."""
+    nilai = {}
+    if ENV_FILE.exists():
+        for baris in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            kunci, tanda, isi = baris.partition("=")
+            if tanda and not baris.lstrip().startswith("#"):
+                nilai[kunci.strip()] = isi.strip()
+    user, sandi = nilai.get("BMKGSATU_USERNAME"), nilai.get("BMKGSATU_PASSWORD")
+    if not (user and sandi):
+        raise RuntimeError(f"BMKGSATU_USERNAME / BMKGSATU_PASSWORD belum diisi di {ENV_FILE}")
+    return user, sandi
+
 
 def matikan_pengelola_sandi(profil):
     """Matikan pengelola kata sandi dan pemeriksaan kebocoran sandi di profil Chrome
@@ -655,8 +668,9 @@ def login(page):
         page.evaluate("() => { localStorage.clear(); sessionStorage.clear(); }")
         _buka_login(page)
 
-    sel_u = fill_first(page, ["input[name='login-email']", "input[name='username']", "input[type='text']"], USERNAME)
-    sel_p = fill_first(page, ["input[name='login-password']", "input[name='password']", "input[type='password']"], PASSWORD)
+    username, password = baca_kredensial()
+    sel_u = fill_first(page, ["input[name='login-email']", "input[name='username']", "input[type='text']"], username)
+    sel_p = fill_first(page, ["input[name='login-password']", "input[name='password']", "input[type='password']"], password)
     sel_s = None
     if click_one(page, ["button[type='submit']", "button:has-text('Login')", "button:has-text('Masuk')"]):
         sel_s = "submit"
